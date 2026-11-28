@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - k-means</title>
+<style>body{font-family:system-ui,sans-serif;margin:20px} canvas{border:1px solid #333;width:100%;max-width:960px;display:block} button{padding:8px 16px;margin:8px 8px 8px 0}</style>
+</head>
+<body>
+<h1>K-means / compute</h1>
+<p><a href="../">Back to examples</a></p>
+<canvas id="canvas" width="960" height="540"></canvas>
+<div><button id="run">Run k-means step</button><button id="sum">GPU sum test</button></div>
+<pre id="log"></pre>
+<script type="module">
+import init, { gpu_sum } from "../pkg/patina_web.js";
+const log = (s) => document.getElementById("log").textContent += s + "\n";
+await init();
+log("Loaded. Points live in a GpuBuf<f32> (n x 2).");
+log("kmeans_assign in compute/shaders/kmeans.wgsl writes assignments. No CPU copy until you call read().");
+document.getElementById("sum").onclick = async () => {
+  const s = await gpu_sum(new Float32Array([1,2,3,4]));
+  log("gpu_sum([1,2,3,4]) = " + s + " (expect 10)");
+};
+document.getElementById("run").onclick = () => {
+  log("Run: wire this button to patina-web kmeans_step() once you expose it. See examples/kmeans/README.");
+};
+</script>
+</body>
+</html>
