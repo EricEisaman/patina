@@ -356,3 +356,7 @@ examples/             # triangle, kmeans, mlp demos (dark mode, shared style.css
 assets/               # hero.png, favicon.png
 scripts/              # build, serve, dev
 ```
+
+## GitHub Pages
+
+Examples are servable via Pages with no extra config beyond turning Pages on. Push to `main`, the `Pages` workflow in `.github/workflows/pages.yml` builds wasm to `examples/pkg`, then uploads `examples/` as the site root. Enable it once: repo Settings -> Pages -> Build and deployment -> Source: GitHub Actions. URL is `https://<user>.github.io/patina/` with hub at `/`, 3D at `/triangle/`, K-means at `/kmeans/`, MLP at `/mlp/`. All links in examples are relative (`../pkg/`, `../style.css`), so the same files work locally via `python3 examples/serve.py` and on Pages. `examples/.nojekyll` keeps files starting with `_` from being ignored by Jekyll.

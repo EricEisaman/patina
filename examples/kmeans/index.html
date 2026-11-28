@@ -14,12 +14,22 @@
 </header>
 <main>
 <section class="hero">
-<p class="eyebrow">02 — compute / kmeans_step + gpu_sum</p>
+<p class="eyebrow">02 — compute / DataFrame + kmeans_step + gpu_sum</p>
 <h1>K-means<br><span class="outline">on the</span> <span class="accent">GPU.</span></h1>
-<p class="lede">Points live in a <code>GpuBuf</code>. One <code>kmeans_step</code> call runs <code>kmeans_assign</code> on the GPU and returns real assignments. JS only calls the API and draws what Rust returns.</p>
-<div class="meta-row"><span class="pill live"><span id="k-status">GPU ready</span></span><span class="pill"><strong>36</strong>&nbsp; points · <strong>3</strong>&nbsp; blobs</span><span class="pill"><strong>K</strong>&nbsp; <span id="k-pill">2</span></span></div>
+<p class="lede">A real table first, then clustering. Load a CSV, <code>DataFrame::from_csv</code> parses it in Rust, <code>describe</code> runs the GPU reduce kernel for the sum. Then one <code>kmeans_step</code> call returns real assignments.</p>
+<div class="meta-row"><span class="pill live"><span id="k-status">GPU ready</span></span><span class="pill"><strong id="dataset-pill">Built-in · 36 points</strong></span><span class="pill"><strong>K</strong>&nbsp; <span id="k-pill">2</span></span></div>
 </section>
-<section class="panel"><h2>Clusters</h2><p>Three deterministic blobs at (0,0), (10,10), and (0,10). Pick K, run one GPU step, read the counts. No CPU assignment, no random jitter.</p>
+<section class="panel"><h2>DataFrame — load a CSV</h2><p>Numeric columns are kept. Categorical columns like <code>species</code> are skipped and listed, not silently coerced. Files stay in the page, nothing uploads to a server.</p>
+<div class="row">
+<div class="field" style="min-width:180px"><label for="dataset">Dataset</label><select id="dataset"><option value="builtin" selected>Built-in · 36 points</option><option value="blobs.csv">blobs.csv · 120 rows</option><option value="spirals.csv">spirals.csv · 200 rows</option><option value="iris-like.csv">iris-like.csv · 150 rows</option></select></div>
+<div class="field"><label for="file">Upload CSV</label><input id="file" type="file" accept=".csv,text/csv"></div>
+<div class="field" style="flex:1"><label for="url">Or load by URL</label><input id="url" type="url" placeholder="https://example.com/data.csv"></div>
+<div style="align-self:flex-end"><button class="btn" id="load-url" type="button">Load URL</button></div>
+</div>
+<div class="row" style="margin-top:14px"><button class="btn btn-primary" id="describe" type="button">Describe in Rust</button><span class="hint" id="describe-hint">Describe runs DataFrame::describe on the GPU.</span></div>
+<div id="stats-wrap" style="margin-top:16px;overflow-x:auto"></div>
+</section>
+<section class="panel"><h2>Clusters</h2><p>First two numeric columns become x and y for the scatter. Pick K, run one GPU step, read the counts. No CPU assignment, no random jitter.</p>
 <div class="stage" style="margin-top:4px"><span class="stage-tag">Assignments · GPU</span><canvas id="kcanvas" width="640" height="360" style="aspect-ratio:16/9"></canvas><span class="stage-hint">Copper · Teal · Cream</span></div>
 <div class="row" style="margin-top:18px">
 <div class="field" style="min-width:140px;margin:0"><label for="k-select">Clusters K</label><select id="k-select"><option value="2" selected>2</option><option value="3">3</option></select></div>
@@ -28,48 +38,64 @@
 <div class="row" style="margin-top:14px" id="counts"></div>
 <p class="hint" id="assign-hint" style="margin-top:12px"></p>
 </section>
-<section class="panel"><h2>How it fits</h2><p>Points go in as a flat <code>Float32Array</code>, centroids go in as a flat <code>Float32Array</code>. Rust builds two <code>GpuBuf&lt;f32&gt;</code>, runs <code>kmeans_assign</code> in <code>compute/shaders/kmeans.wgsl</code>, then <code>read()</code> copies assignments back. <code>gpu_sum([1,2,3,4])</code> must return <code>10</code>, or the GPU path is broken.</p></section>
+<section class="panel"><h2>Analysis — beyond k-means</h2><p>K-means alone is low-brow. This panel is the rest of the data science API: correlation matrix, least-squares <code>y ~ x</code> on the first two numeric columns, and mean of the first numeric column per <code>label</code>.</p>
+<div id="analysis-wrap" style="margin-top:12px"><p class="hint">Load a dataset and hit Describe, analysis runs with it.</p></div>
+</section>
+<section class="panel"><h2>How it fits</h2><p><code>DataFrame::from_csv</code> gives you <code>column_names()</code>, <code>column(name)</code>, <code>select()</code>, <code>filter_gt()</code>, <code>to_matrix()</code>, <code>describe()</code>, <code>correlation()</code>, <code>linear_regression(x, y)</code>, <code>group_mean(group, value)</code>, and GPU <code>histogram()</code>. <code>Column</code> alone is not a data science API, it is a <code>GpuBuf</code> handle. The table is the API. Points go in as a flat <code>Float32Array</code>, centroids go in as a flat <code>Float32Array</code>. Rust runs <code>kmeans_assign</code> in <code>compute/shaders/kmeans.wgsl</code>, entry <code>kmeans_assign</code>, then <code>read()</code> copies assignments back. <code>gpu_sum([1,2,3,4])</code> must return <code>10</code>, or the GPU path is broken.</p></section>
 <pre class="log" id="log"></pre>
 </main>
 <footer><span>patina — 02 / compute</span><a href="../">Back to hub</a></footer>
 </div>
 <script type="module">
-import init, { init_compute, gpu_sum, kmeans_step } from "../pkg/patina_web.js";
+import init, { init_compute, gpu_sum, kmeans_step, dataframe_describe, dataframe_analyze } from "../pkg/patina_web.js";
 const $ = (id) => document.getElementById(id);
 const log = (s) => { $("log").textContent += s + "\n"; };
 $("theme-toggle").addEventListener("click", () => { const cur = document.documentElement.getAttribute("data-theme"); const next = cur === "dark" ? "light" : "dark"; document.documentElement.setAttribute("data-theme", next); $("theme-toggle").textContent = next === "dark" ? "Light mode" : "Dark mode"; });
 await init(); await init_compute();
 log("GPU ready. init_compute done, one GpuContext.");
 const A = [0,0, 0.2,0.1, -0.1,0.2, 0.1,-0.2, 0.3,0.2, -0.2,-0.1, 0.15,0.3, -0.3,0.05, 0.05,-0.3, 0.25,-0.15, -0.15,0.35, 0.35,0.05];
-const B = A.map((v,i) => v + (i % 2 === 0 ? 10 : 10));
+const B = A.map((v,i) => v + 10);
 const C = A.map((v,i) => v + (i % 2 === 0 ? 0 : 10));
-const POINTS = new Float32Array([...A, ...B, ...C]);
-const CENTROIDS_2 = new Float32Array([0,0, 10,10]);
-const CENTROIDS_3 = new Float32Array([0,0, 10,10, 0,10]);
+let POINTS = new Float32Array([...A, ...B, ...C]);
+let CURRENT_CSV = "x,y\n" + Array.from({length: 36}, (_, i) => `${POINTS[i*2]},${POINTS[i*2+1]}`).join("\n");
+let CURRENT_NAME = "Built-in";
 const COLORS = ["#D9A06F", "#2AA5A0", "#F2F0E9"];
+function bounds() {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < POINTS.length / 2; i++) {
+    const x = POINTS[i*2], y = POINTS[i*2+1];
+    if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  const px = Math.max(0.5, (maxX - minX) * 0.08), py = Math.max(0.5, (maxY - minY) * 0.08);
+  return { minX: minX - px, maxX: maxX + px, minY: minY - py, maxY: maxY + py };
+}
+function centroidsForK(k, b) {
+  if (k === 2) return new Float32Array([b.minX, b.minY, b.maxX, b.maxY]);
+  return new Float32Array([b.minX, b.minY, b.maxX, b.maxY, b.minX, b.maxY]);
+}
 function draw(assign) {
   const c = $("kcanvas"); const g = c.getContext("2d");
   g.clearRect(0, 0, c.width, c.height);
+  const b = bounds();
+  const X = (x) => 48 + ((x - b.minX) / (b.maxX - b.minX)) * (c.width - 96);
+  const Y = (y) => c.height - 40 - ((y - b.minY) / (b.maxY - b.minY)) * (c.height - 64);
   g.strokeStyle = "rgba(255,255,255,0.14)"; g.lineWidth = 1;
   for (let i = 0; i <= 10; i++) { const x = 48 + (i / 10) * (c.width - 96); g.beginPath(); g.moveTo(x, 24); g.lineTo(x, c.height - 40); g.stroke(); }
   for (let j = 0; j <= 10; j++) { const y = 24 + (j / 10) * (c.height - 64); g.beginPath(); g.moveTo(48, y); g.lineTo(c.width - 48, y); g.stroke(); }
   g.fillStyle = "rgba(255,255,255,0.6)"; g.font = "11px JetBrains Mono, monospace"; g.textAlign = "center";
-  for (let i = 0; i <= 10; i += 5) { g.fillText(String(i), 48 + (i / 10) * (c.width - 96), c.height - 18); }
-  g.textAlign = "right";
-  for (let j = 0; j <= 10; j += 5) { g.fillText(String(10 - j), 40, 24 + (j / 10) * (c.height - 64) + 4); }
-  for (let i = 0; i < 36; i++) {
-    const x = POINTS[i * 2], y = POINTS[i * 2 + 1];
-    const px = 48 + (x / 10.5) * (c.width - 96);
-    const py = c.height - 40 - (y / 10.5) * (c.height - 64);
+  g.fillText(b.minX.toFixed(1), 48, c.height - 18); g.fillText(b.maxX.toFixed(1), c.width - 48, c.height - 18);
+  g.textAlign = "right"; g.fillText(b.maxY.toFixed(1), 40, 28); g.fillText(b.minY.toFixed(1), 40, c.height - 44);
+  const n = POINTS.length / 2;
+  for (let i = 0; i < n; i++) {
+    const px = X(POINTS[i*2]), py = Y(POINTS[i*2+1]);
     const col = assign ? COLORS[assign[i] % 3] : "#9AA3AD";
-    g.beginPath(); g.arc(px, py, 9, 0, Math.PI * 2); g.fillStyle = col; g.fill();
-    g.beginPath(); g.arc(px, py, 9, 0, Math.PI * 2); g.strokeStyle = "rgba(0,0,0,0.35)"; g.stroke();
+    g.beginPath(); g.arc(px, py, 7, 0, Math.PI * 2); g.fillStyle = col; g.fill();
+    g.beginPath(); g.arc(px, py, 7, 0, Math.PI * 2); g.strokeStyle = "rgba(0,0,0,0.35)"; g.stroke();
   }
   const k = Number($("k-select").value);
-  const cents = k === 2 ? CENTROIDS_2 : CENTROIDS_3;
+  const cents = centroidsForK(k, b);
   for (let kk = 0; kk < k; kk++) {
-    const cx = 48 + (cents[kk * 2] / 10.5) * (c.width - 96);
-    const cy = c.height - 40 - (cents[kk * 2 + 1] / 10.5) * (c.height - 64);
+    const cx = X(cents[kk*2]), cy = Y(cents[kk*2+1]);
     g.fillStyle = "#fff"; g.fillRect(cx - 7, cy - 7, 14, 14);
     g.strokeStyle = "#0A0B0E"; g.lineWidth = 2; g.strokeRect(cx - 7, cy - 7, 14, 14);
   }
@@ -84,8 +110,199 @@ function renderCounts(assign) {
     el.appendChild(pill);
   }
 }
+function parseCsvToPoints(text) {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim().length);
+  const header = lines[0].split(",").map((s) => s.trim());
+  const rows = lines.slice(1).map((l) => l.split(",").map((s) => s.trim()));
+  const numericCols = [];
+  for (let ci = 0; ci < header.length; ci++) {
+    const allNum = rows.every((r) => r[ci] !== undefined && r[ci] !== "" && Number.isFinite(Number(r[ci])));
+    if (allNum) numericCols.push(ci);
+  }
+  if (numericCols.length < 2) throw new Error("CSV needs at least 2 numeric columns");
+  const cx = numericCols[0], cy = numericCols[1];
+  const pts = [];
+  for (const r of rows) { pts.push(Number(r[cx]), Number(r[cy])); }
+  return { pts: new Float32Array(pts), cols: [header[cx], header[cy]], rows: rows.length };
+}
+async function loadCsvText(text, name) {
+  try {
+    const { pts, cols, rows } = parseCsvToPoints(text);
+    POINTS = pts; CURRENT_CSV = text; CURRENT_NAME = name;
+    $("dataset-pill").textContent = `${name} · ${rows} rows · x=${cols[0]} y=${cols[1]}`;
+    
+async function doAnalyze() {
+  try {
+    const a = JSON.parse(await dataframe_analyze(CURRENT_CSV));
+    const cols = a.cols;
+    let html = `<h3 style="margin:16px 0 8px;font-size:14px">Correlation · Pearson r</h3><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:6px;border-bottom:1px solid var(--line)"></th>${cols.map((c) => `<th style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">${c}</th>`).join("")}</tr></thead><tbody>`;
+    for (const row of cols) {
+      html += `<tr><td style="padding:6px;border-bottom:1px solid var(--line)"><code>${row}</code></td>`;
+      for (const col of cols) {
+        const cell = a.corr.find((c) => c.x === row && c.y === col);
+        const r = cell ? cell.r : 0;
+        const bg = r > 0.5 ? "rgba(217,160,111,0.25)" : r < -0.5 ? "rgba(42,165,160,0.25)" : "transparent";
+        html += `<td style="text-align:right;padding:6px;border-bottom:1px solid var(--line);background:${bg}">${r.toFixed(3)}</td>`;
+      }
+      html += `</tr>`;
+    }
+    html += `</tbody></table>`;
+    if (a.regression && !a.regression.error) {
+      const r = a.regression;
+      html += `<h3 style="margin:16px 0 8px;font-size:14px">Regression · ${r.y} ~ ${r.x}</h3><p class="hint">${r.y} = ${r.slope.toFixed(4)} * ${r.x} + ${r.intercept.toFixed(4)} · R² = ${r.r2.toFixed(4)}</p>`;
+    }
+    if (a.group_mean && !a.group_mean.error) {
+      const g = a.group_mean;
+      html += `<h3 style="margin:16px 0 8px;font-size:14px">Group mean · ${g.value} by ${g.by}</h3><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:6px;border-bottom:1px solid var(--line)">label</th><th style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">mean ${g.value}</th><th style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">count</th></tr></thead><tbody>`;
+      for (const row of g.rows) html += `<tr><td style="padding:6px;border-bottom:1px solid var(--line)">${row.group}</td><td style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">${row.mean.toFixed(3)}</td><td style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">${row.count}</td></tr>`;
+      html += `</tbody></table>`;
+    }
+    $("analysis-wrap").innerHTML = html;
+  } catch (e) { log("Analyze error: " + e); }
+}
+
+draw(null); renderCounts(null); $("assign-hint").textContent = ""; $("k-status").textContent = "GPU ready";
+    log(`Loaded ${name}: ${rows} rows, x=${cols[0]} y=${cols[1]}`);
+    await doDescribe();
+  } catch (e) { log("Load error: " + e.message); }
+}
+async function doDescribe() {
+  try {
+    const json = await dataframe_describe(CURRENT_CSV);
+    const obj = JSON.parse(json);
+    const wrap = $("stats-wrap");
+    let html = `<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:8px;border-bottom:1px solid var(--line)">column</th><th style="text-align:right;padding:8px;border-bottom:1px solid var(--line)">count</th><th style="text-align:right;padding:8px;border-bottom:1px solid var(--line)">sum</th><th style="text-align:right;padding:8px;border-bottom:1px solid var(--line)">mean</th><th style="text-align:right;padding:8px;border-bottom:1px solid var(--line)">min</th><th style="text-align:right;padding:8px;border-bottom:1px solid var(--line)">max</th></tr></thead><tbody>`;
+    for (const s of obj.stats) {
+      html += `<tr><td style="padding:8px;border-bottom:1px solid var(--line)"><code>${s.name}</code></td><td style="text-align:right;padding:8px;border-bottom:1px solid var(--line)">${s.count}</td><td style="text-align:right;padding:8px;border-bottom:1px solid var(--line)">${s.sum.toFixed(3)}</td><td style="text-align:right;padding:8px;border-bottom:1px solid var(--line)">${s.mean.toFixed(3)}</td><td style="text-align:right;padding:8px;border-bottom:1px solid var(--line)">${s.min.toFixed(3)}</td><td style="text-align:right;padding:8px;border-bottom:1px solid var(--line)">${s.max.toFixed(3)}</td></tr>`;
+    }
+    html += `</tbody></table><p class="hint" style="margin-top:8px">rows ${obj.rows} · cols ${obj.cols.join(", ")}${obj.skipped_non_numeric.length ? ` · skipped non-numeric: ${obj.skipped_non_numeric.join(", ")}` : ""} · sum on GPU, min/max from host copy</p>`;
+    wrap.innerHTML = html;
+    $("describe-hint").textContent = `Described ${obj.rows} rows in Rust.`;
+    log(`describe: rows=${obj.rows} cols=${obj.cols.join(",")} skipped=${obj.skipped_non_numeric.join(",") || "none"}`);
+    await doAnalyze();
+  } catch (e) { log("Describe error: " + e); }
+}
+
+async function doAnalyze() {
+  try {
+    const a = JSON.parse(await dataframe_analyze(CURRENT_CSV));
+    const cols = a.cols;
+    let html = `<h3 style="margin:16px 0 8px;font-size:14px">Correlation · Pearson r</h3><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:6px;border-bottom:1px solid var(--line)"></th>${cols.map((c) => `<th style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">${c}</th>`).join("")}</tr></thead><tbody>`;
+    for (const row of cols) {
+      html += `<tr><td style="padding:6px;border-bottom:1px solid var(--line)"><code>${row}</code></td>`;
+      for (const col of cols) {
+        const cell = a.corr.find((c) => c.x === row && c.y === col);
+        const r = cell ? cell.r : 0;
+        const bg = r > 0.5 ? "rgba(217,160,111,0.25)" : r < -0.5 ? "rgba(42,165,160,0.25)" : "transparent";
+        html += `<td style="text-align:right;padding:6px;border-bottom:1px solid var(--line);background:${bg}">${r.toFixed(3)}</td>`;
+      }
+      html += `</tr>`;
+    }
+    html += `</tbody></table>`;
+    if (a.regression && !a.regression.error) {
+      const r = a.regression;
+      html += `<h3 style="margin:16px 0 8px;font-size:14px">Regression · ${r.y} ~ ${r.x}</h3><p class="hint">${r.y} = ${r.slope.toFixed(4)} * ${r.x} + ${r.intercept.toFixed(4)} · R² = ${r.r2.toFixed(4)}</p>`;
+    }
+    if (a.group_mean && !a.group_mean.error) {
+      const g = a.group_mean;
+      html += `<h3 style="margin:16px 0 8px;font-size:14px">Group mean · ${g.value} by ${g.by}</h3><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:6px;border-bottom:1px solid var(--line)">label</th><th style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">mean ${g.value}</th><th style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">count</th></tr></thead><tbody>`;
+      for (const row of g.rows) html += `<tr><td style="padding:6px;border-bottom:1px solid var(--line)">${row.group}</td><td style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">${row.mean.toFixed(3)}</td><td style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">${row.count}</td></tr>`;
+      html += `</tbody></table>`;
+    }
+    $("analysis-wrap").innerHTML = html;
+  } catch (e) { log("Analyze error: " + e); }
+}
+
 draw(null); renderCounts(null);
-$("k-select").addEventListener("change", () => { $("k-pill").textContent = $("k-select").value; draw(null); renderCounts(null); $("assign-hint").textContent = ""; $("k-status").textContent = "GPU ready"; });
+$("k-select").addEventListener("change", () => { $("k-pill").textContent = $("k-select").value; 
+async function doAnalyze() {
+  try {
+    const a = JSON.parse(await dataframe_analyze(CURRENT_CSV));
+    const cols = a.cols;
+    let html = `<h3 style="margin:16px 0 8px;font-size:14px">Correlation · Pearson r</h3><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:6px;border-bottom:1px solid var(--line)"></th>${cols.map((c) => `<th style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">${c}</th>`).join("")}</tr></thead><tbody>`;
+    for (const row of cols) {
+      html += `<tr><td style="padding:6px;border-bottom:1px solid var(--line)"><code>${row}</code></td>`;
+      for (const col of cols) {
+        const cell = a.corr.find((c) => c.x === row && c.y === col);
+        const r = cell ? cell.r : 0;
+        const bg = r > 0.5 ? "rgba(217,160,111,0.25)" : r < -0.5 ? "rgba(42,165,160,0.25)" : "transparent";
+        html += `<td style="text-align:right;padding:6px;border-bottom:1px solid var(--line);background:${bg}">${r.toFixed(3)}</td>`;
+      }
+      html += `</tr>`;
+    }
+    html += `</tbody></table>`;
+    if (a.regression && !a.regression.error) {
+      const r = a.regression;
+      html += `<h3 style="margin:16px 0 8px;font-size:14px">Regression · ${r.y} ~ ${r.x}</h3><p class="hint">${r.y} = ${r.slope.toFixed(4)} * ${r.x} + ${r.intercept.toFixed(4)} · R² = ${r.r2.toFixed(4)}</p>`;
+    }
+    if (a.group_mean && !a.group_mean.error) {
+      const g = a.group_mean;
+      html += `<h3 style="margin:16px 0 8px;font-size:14px">Group mean · ${g.value} by ${g.by}</h3><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:6px;border-bottom:1px solid var(--line)">label</th><th style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">mean ${g.value}</th><th style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">count</th></tr></thead><tbody>`;
+      for (const row of g.rows) html += `<tr><td style="padding:6px;border-bottom:1px solid var(--line)">${row.group}</td><td style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">${row.mean.toFixed(3)}</td><td style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">${row.count}</td></tr>`;
+      html += `</tbody></table>`;
+    }
+    $("analysis-wrap").innerHTML = html;
+  } catch (e) { log("Analyze error: " + e); }
+}
+
+draw(null); renderCounts(null); $("assign-hint").textContent = ""; });
+$("dataset").addEventListener("change", async () => {
+  const v = $("dataset").value;
+  if (v === "builtin") {
+    POINTS = new Float32Array([...A, ...B, ...C]);
+    CURRENT_CSV = "x,y\n" + Array.from({length: 36}, (_, i) => `${POINTS[i*2]},${POINTS[i*2+1]}`).join("\n");
+    CURRENT_NAME = "Built-in"; $("dataset-pill").textContent = "Built-in · 36 points";
+    
+async function doAnalyze() {
+  try {
+    const a = JSON.parse(await dataframe_analyze(CURRENT_CSV));
+    const cols = a.cols;
+    let html = `<h3 style="margin:16px 0 8px;font-size:14px">Correlation · Pearson r</h3><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:6px;border-bottom:1px solid var(--line)"></th>${cols.map((c) => `<th style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">${c}</th>`).join("")}</tr></thead><tbody>`;
+    for (const row of cols) {
+      html += `<tr><td style="padding:6px;border-bottom:1px solid var(--line)"><code>${row}</code></td>`;
+      for (const col of cols) {
+        const cell = a.corr.find((c) => c.x === row && c.y === col);
+        const r = cell ? cell.r : 0;
+        const bg = r > 0.5 ? "rgba(217,160,111,0.25)" : r < -0.5 ? "rgba(42,165,160,0.25)" : "transparent";
+        html += `<td style="text-align:right;padding:6px;border-bottom:1px solid var(--line);background:${bg}">${r.toFixed(3)}</td>`;
+      }
+      html += `</tr>`;
+    }
+    html += `</tbody></table>`;
+    if (a.regression && !a.regression.error) {
+      const r = a.regression;
+      html += `<h3 style="margin:16px 0 8px;font-size:14px">Regression · ${r.y} ~ ${r.x}</h3><p class="hint">${r.y} = ${r.slope.toFixed(4)} * ${r.x} + ${r.intercept.toFixed(4)} · R² = ${r.r2.toFixed(4)}</p>`;
+    }
+    if (a.group_mean && !a.group_mean.error) {
+      const g = a.group_mean;
+      html += `<h3 style="margin:16px 0 8px;font-size:14px">Group mean · ${g.value} by ${g.by}</h3><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:6px;border-bottom:1px solid var(--line)">label</th><th style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">mean ${g.value}</th><th style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">count</th></tr></thead><tbody>`;
+      for (const row of g.rows) html += `<tr><td style="padding:6px;border-bottom:1px solid var(--line)">${row.group}</td><td style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">${row.mean.toFixed(3)}</td><td style="text-align:right;padding:6px;border-bottom:1px solid var(--line)">${row.count}</td></tr>`;
+      html += `</tbody></table>`;
+    }
+    $("analysis-wrap").innerHTML = html;
+  } catch (e) { log("Analyze error: " + e); }
+}
+
+draw(null); renderCounts(null); await doDescribe(); return;
+  }
+  try {
+    const res = await fetch(`../datasets/${v}`);
+    if (!res.ok) throw new Error(`fetch ${v} failed ${res.status}`);
+    await loadCsvText(await res.text(), v);
+  } catch (e) { log("Fetch error: " + e.message); }
+});
+$("file").addEventListener("change", async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  await loadCsvText(await f.text(), f.name);
+});
+$("load-url").addEventListener("click", async () => {
+  const url = $("url").value.trim(); if (!url) return;
+  try {
+    const res = await fetch(url); if (!res.ok) throw new Error(`fetch failed ${res.status}`);
+    await loadCsvText(await res.text(), url);
+  } catch (e) { log("URL load error: " + e.message); }
+});
+$("describe").addEventListener("click", doDescribe);
 $("sum").addEventListener("click", async () => {
   const s = await gpu_sum(new Float32Array([1, 2, 3, 4]));
   log(`gpu_sum([1,2,3,4]) = ${s} (expect 10)`);
@@ -93,13 +310,15 @@ $("sum").addEventListener("click", async () => {
 });
 $("run").addEventListener("click", async () => {
   const k = Number($("k-select").value);
-  const cents = k === 2 ? CENTROIDS_2 : CENTROIDS_3;
-  const a = await kmeans_step(POINTS, 36, 2, cents, k);
+  const b = bounds();
+  const cents = centroidsForK(k, b);
+  const n = POINTS.length / 2;
+  const a = await kmeans_step(POINTS, n, 2, cents, k);
   const arr = Array.from(a);
   draw(arr); renderCounts(arr);
-  $("k-status").textContent = `Assigned · K=${k}`;
-  $("assign-hint").textContent = `assignments: [${arr.join(", ")}]`;
-  log(`kmeans_step K=${k} assignments = [${arr.join(", ")}]`);
+  $("k-status").textContent = `Assigned · K=${k} · n=${n}`;
+  $("assign-hint").textContent = `assignments: [${arr.slice(0, 40).join(", ")}${arr.length > 40 ? ", …" : ""}]`;
+  log(`kmeans_step K=${k} n=${n} assignments[0..40] = [${arr.slice(0, 40).join(", ")}]`);
 });
 </script>
 </body></html>
