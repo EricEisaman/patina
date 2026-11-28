@@ -15,8 +15,6 @@
   <a href="https://docs.rs/patina-core"><img src="https://img.shields.io/docsrs/patina-core?style=flat-square&color=1A2E2E&label=docs" alt="Docs"></a>
 </p>
 
-# patina
-
 ![Patina hero](assets/hero.jpg)
 
 One shared WebGPU core for data science, deep learning, and 3D. Rust on native and web. No second GPU runtime, no CPU copies between modules.
