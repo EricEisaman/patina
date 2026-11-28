@@ -1,13 +1,15 @@
 use patina_core::GpuContext;
-use std::sync::Arc;
 use wasm_bindgen::prelude::*;
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen_futures::JsFuture;
 
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(start)]
 pub fn start() {
     console_error_panic_hook::set_once();
 }
 
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub async fn init(canvas_id: &str) -> Result<(), JsValue> {
     let window = web_sys::window().ok_or("no window")?;
@@ -23,12 +25,12 @@ pub async fn init(canvas_id: &str) -> Result<(), JsValue> {
     // Surface needs 'static for GpuContext::new in this scaffold.
     // In production, keep the surface alive in a struct owned by web.
     let _ = surface;
-    let _ctx: Arc<GpuContext> = Arc::new(GpuContext::new(None).await);
+    let _ctx: std::sync::Arc<GpuContext> = std::sync::Arc::new(GpuContext::new(None).await);
     let _ = JsFuture::from(wasm_bindgen_futures::js_sys::Promise::resolve(&JsValue::UNDEFINED)).await;
     Ok(())
 }
 
-#[wasm_bindgen]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 pub async fn gpu_sum(data: Vec<f32>) -> f32 {
     let ctx = GpuContext::new(None).await;
     let kernels = patina_compute::Kernels::new(&ctx);
