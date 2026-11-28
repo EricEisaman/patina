@@ -1,24 +1,116 @@
 <!doctype html>
-<html>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - MLP</title>
-<style>body{font-family:system-ui,sans-serif;margin:20px} button{padding:8px 16px}</style>
-</head>
-<body>
-<h1>MLP / dl</h1>
+<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - MLP</title>
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="stylesheet" href="../style.css"></head>
+<body><main>
+<header class="top"><h1>MLP / dl</h1><button id="theme-toggle" type="button" aria-pressed="true">Light mode</button></header>
 <p><a href="../">Back to examples</a></p>
-<p>Burn MLP: 784 -&gt; 128 -&gt; 10. Runs on <code>Device::wgpu()</code> with CPU fallback.</p>
-<button id="run">Run forward pass</button>
+<p>Trainable WebGPU MLP (<code>KernelMlp</code> via <code>KernelMlpModel</code>). Web never uses Burn. Burn is native-only inference. Input is 2D, hidden 16, output 2. CSV format per line: <code>x1,x2,label</code></p>
+<section>
+<h2>1. Load dataset</h2>
+<label>Upload CSV file</label>
+<input id="file" type="file" accept=".csv,.txt">
+<label>Or load from URL</label>
+<input id="url" type="url" placeholder="https://example.com/dataset.csv">
+<button id="load-url" type="button">Load URL</button>
+<button id="load-demo" type="button">Load demo (2 clusters)</button>
+<p id="dataset-info" class="hint">No dataset loaded yet.</p>
+</section>
+<section>
+<h2>2. Train</h2>
+<label>Epochs</label>
+<input id="epochs" type="number" value="50" min="1" max="200">
+<button id="train" type="button">Train</button>
+<button id="accuracy" type="button">Accuracy on loaded dataset</button>
+</section>
+<section>
+<h2>3. Predict</h2>
+<label>Input x1,x2</label>
+<input id="predict-input" type="text" value="0,0" placeholder="0,0">
+<button id="predict" type="button">Predict</button>
+<p id="predict-out" class="hint"></p>
+</section>
+<canvas id="canvas" width="960" height="360"></canvas>
 <pre id="log"></pre>
+</main>
 <script type="module">
-import init from "../pkg/patina_web.js";
-const log = (s) => document.getElementById("log").textContent += s + "\n";
+import init, { KernelMlpModel } from "../pkg/patina_web.js";
+const themeBtn = document.getElementById("theme-toggle");
+if (themeBtn) {
+  themeBtn.addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme");
+    const next = cur === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    themeBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
+    themeBtn.textContent = next === "dark" ? "Light mode" : "Dark mode";
+  });
+}
+const logEl = document.getElementById("log");
+const log = (s) => { logEl.textContent += s + "\n"; };
+const infoEl = document.getElementById("dataset-info");
+let xs = null, ys = null, model = null;
+function parseCsv(text) {
+  const xsOut = [], ysOut = [];
+  for (const line of text.split(/\r?\n/)) {
+    const t = line.trim(); if (!t || t.startsWith("#")) continue;
+    const parts = t.split(",").map(v => v.trim()); if (parts.length < 3) continue;
+    const x1 = parseFloat(parts[0]), x2 = parseFloat(parts[1]), y = parseInt(parts[2], 10);
+    if (!Number.isFinite(x1) || !Number.isFinite(x2) || !(y === 0 || y === 1)) continue;
+    xsOut.push(x1, x2); ysOut.push(y);
+  }
+  if (xsOut.length === 0) throw new Error("No valid rows. Expected x1,x2,label per line.");
+  return { xs: new Float32Array(xsOut), ys: new Uint32Array(ysOut) };
+}
+function demoData() {
+  const xsOut = [], ysOut = [];
+  for (let i = 0; i < 40; i++) { xsOut.push(Math.random()*0.5, Math.random()*0.5); ysOut.push(0); }
+  for (let i = 0; i < 40; i++) { xsOut.push(10 + Math.random()*0.5, 10 + Math.random()*0.5); ysOut.push(1); }
+  return { xs: new Float32Array(xsOut), ys: new Uint32Array(ysOut) };
+}
+function setDataset(data, label) {
+  xs = data.xs; ys = data.ys;
+  model = KernelMlpModel.create(2, 16, 2, 0.1);
+  infoEl.textContent = label + ": " + (xs.length / 2) + " rows, " + (ys.length) + " labels.";
+  log("Dataset loaded: " + label + " (" + (xs.length / 2) + " rows)");
+  draw();
+}
+const canvas = document.getElementById("canvas");
+const ctx2d = canvas.getContext("2d");
+function draw() {
+  ctx2d.fillStyle = "#0b0e14"; ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+  if (!xs) { ctx2d.fillStyle = "#9aa3b8"; ctx2d.font = "14px system-ui"; ctx2d.fillText("Load a dataset to see it here.", 16, 32); return; }
+  const COLORS = ["#7aa2ff", "#ff8a80"];
+  for (let i = 0; i < ys.length; i++) {
+    const px = (xs[i*2] / 12) * canvas.width, py = canvas.height - (xs[i*2+1] / 12) * canvas.height;
+    ctx2d.fillStyle = COLORS[ys[i]]; ctx2d.beginPath(); ctx2d.arc(px, py, 6, 0, Math.PI * 2); ctx2d.fill();
+  }
+}
 await init();
-log("Loaded patina-web. Burn owns its own wgpu runtime.");
-log("v1 exchanges data via staging buffers. See dl/src/mlp.rs from_gpu_buf().");
-document.getElementById("run").onclick = () => {
-  log("Wire this button to a wasm-bindgen classify_flat() export when you add it to patina-web.");
-  log("Keep the input as a flat 784 f32 array for MNIST-style input.");
-};
+log("Loaded patina-web. KernelMlpModel is ready.");
+draw();
+document.getElementById("file").addEventListener("change", async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { setDataset(parseCsv(await f.text()), "file: " + f.name); } catch (err) { log("Error: " + err); }
+});
+document.getElementById("load-url").addEventListener("click", async () => {
+  const url = document.getElementById("url").value.trim(); if (!url) { log("Enter a URL first."); return; }
+  try { const res = await fetch(url); if (!res.ok) throw new Error("HTTP " + res.status); setDataset(parseCsv(await res.text()), "URL: " + url); } catch (err) { log("Error loading URL: " + err); }
+});
+document.getElementById("load-demo").addEventListener("click", () => setDataset(demoData(), "demo (2 clusters)"));
+document.getElementById("train").addEventListener("click", async () => {
+  if (!xs) { log("Load a dataset first."); return; }
+  const epochs = Math.max(1, Math.min(200, parseInt(document.getElementById("epochs").value, 10) || 50));
+  try { const losses = await model.train(xs, ys, epochs); log("Trained " + epochs + " epochs. loss first=" + losses[0].toFixed(4) + " last=" + losses[losses.length-1].toFixed(4)); } catch (err) { log("Train error: " + err); console.error(err); }
+});
+document.getElementById("accuracy").addEventListener("click", async () => {
+  if (!xs) { log("Load a dataset first."); return; }
+  try { const acc = await model.accuracy(xs, ys); log("Accuracy on loaded dataset: " + (acc * 100).toFixed(1) + "%"); } catch (err) { log("Accuracy error: " + err); }
+});
+document.getElementById("predict").addEventListener("click", async () => {
+  if (!model) { log("Load a dataset first."); return; }
+  const parts = document.getElementById("predict-input").value.split(",").map(v => parseFloat(v.trim()));
+  if (parts.length !== 2 || !parts.every(Number.isFinite)) { log("Predict input must be x1,x2"); return; }
+  try { const p = await model.predict(new Float32Array(parts)); const logits = await model.forward(new Float32Array(parts)); document.getElementById("predict-out").textContent = "Predicted class " + p + " logits [" + Array.from(logits).map(v => v.toFixed(3)).join(", ") + "]"; log("Predict [" + parts.join(", ") + "] -> class " + p); } catch (err) { log("Predict error: " + err); }
+});
 </script>
-</body>
-</html>
+</body></html>
