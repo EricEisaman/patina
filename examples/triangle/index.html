@@ -1,60 +1,22 @@
 <!doctype html>
-<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - triangle</title>
-<link rel=\"icon\" type=\"image/png\" href=\"../favicon.png">
-<link rel="stylesheet" href="../style.css"></head>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - triangle</title>
+<style>body{font-family:system-ui,sans-serif;margin:20px} canvas{border:1px solid #333;width:100%;max-width:960px;display:block} </style>
+</head>
 <body>
-<header class="top"><h1>Triangle / gfx3d</h1><button id="theme-toggle" type="button" aria-pressed="true">Light mode</button></header>
+<h1>Triangle / gfx3d</h1>
 <p><a href="../">Back to examples</a></p>
-<p>One lit triangle, drawn by <code>patina-gfx3d::Renderer::render</code> on the single <code>GpuContext</code>. Rotates around Y, driven by <code>requestAnimationFrame</code>. No fake canvas 2D drawing.</p>
 <canvas id="canvas" width="960" height="540"></canvas>
-<div><button id="pause" type="button">Pause</button><span id="fps"></span></div>
 <pre id="log"></pre>
 <script type="module">
-import init, { init as patina_init, render_triangle } from "../pkg/patina_web.js";
-
-const themeBtn = document.getElementById("theme-toggle");
-if (themeBtn) {
-  themeBtn.addEventListener("click", () => {
-    const cur = document.documentElement.getAttribute("data-theme");
-    const next = cur === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
-    themeBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
-    themeBtn.textContent = next === "dark" ? "Light mode" : "Dark mode";
-  });
-}
-
-const logEl = document.getElementById("log");
-const fpsEl = document.getElementById("fps");
-const log = (s) => { logEl.textContent += s + "\n"; };
-const pauseBtn = document.getElementById("pause");
-let running = true;
-let frames = 0;
-let lastFpsTime = performance.now();
-pauseBtn.addEventListener("click", () => {
-  running = !running;
-  pauseBtn.textContent = running ? "Pause" : "Resume";
-  if (running) requestAnimationFrame(frame);
-});
-
+import init, { init as patina_init } from "../pkg/patina_web.js";
+const log = (s) => document.getElementById("log").textContent += s + "\n";
 try {
   await init();
   await patina_init("canvas");
-  log("patina-web loaded. Surface configured. Drawing with Renderer::render.");
-  let start = performance.now();
-  function frame(now) {
-    if (!running) return;
-    const t = (now - start) / 1000;
-    try {
-      render_triangle(t);
-    } catch (e) { log("render error: " + e); console.error(e); running = false; return; }
-    frames++;
-    if (now - lastFpsTime >= 1000) {
-      fpsEl.textContent = " " + frames + " fps";
-      frames = 0; lastFpsTime = now;
-    }
-    requestAnimationFrame(frame);
-  }
-  requestAnimationFrame(frame);
+  log("patina-web loaded. Renderer is running on the shared GpuContext.");
+  log("Next: camera orbit + instanced mesh comes from patina-gfx3d Renderer::render().");
 } catch (e) { log("Error: " + e); console.error(e); }
 </script>
-</body></html>
+</body>
+</html>

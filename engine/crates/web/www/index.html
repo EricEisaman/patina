@@ -1,28 +1,15 @@
 <!doctype html>
-<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina</title>
-<link rel=\"icon\" type=\"image/png\" href=\"./favicon.png">
-<link rel="stylesheet" href="./style.css"></head>
+<html>
+<head><meta charset="utf-8"><title>patina</title>
+<!-- For threads: serve with COOP: same-origin and COEP: require-corp -->
+</head>
 <body>
-<header class="top"><h1>patina</h1><button id="theme-toggle" type="button" aria-pressed="true">Light mode</button></header>
 <canvas id="canvas" width="1280" height="720"></canvas>
-<pre id="log"></pre>
 <script type="module">
 import init, { init as patina_init, gpu_sum } from "./pkg/patina_web.js";
-
-const themeBtn = document.getElementById("theme-toggle");
-if (themeBtn) {
-  themeBtn.addEventListener("click", () => {
-    const cur = document.documentElement.getAttribute("data-theme");
-    const next = cur === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
-    themeBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
-    themeBtn.textContent = next === "dark" ? "Light mode" : "Dark mode";
-  });
-}
-
 await init();
 await patina_init("canvas");
 console.log("sum", await gpu_sum(new Float32Array([1,2,3,4])));
-document.getElementById("log").textContent = "Loaded. sum([1,2,3,4]) = 10 expected. See console.";
 </script>
-</body></html>
+</body>
+</html>

@@ -61,7 +61,7 @@ pub async fn init(canvas_id: &str) -> Result<(), JsValue> {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: Some(&surface),
         force_fallback_adapter: false,
-    }).await.ok_or("no adapter for surface")?;
+    }).await.map_err(|e| format!("no adapter for surface: {e:?}"))?;
     let caps = surface.get_capabilities(&adapter);
     let format = caps.formats.first().copied().ok_or("no surface format")?;
     let width = canvas.width().max(1);

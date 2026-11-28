@@ -1,111 +1,27 @@
 <!doctype html>
-<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - k-means</title>
-<link rel=\"icon\" type=\"image/png\" href=\"../favicon.png">
-<link rel="stylesheet" href="../style.css"></head>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - k-means</title>
+<style>body{font-family:system-ui,sans-serif;margin:20px} canvas{border:1px solid #333;width:100%;max-width:960px;display:block} button{padding:8px 16px;margin:8px 8px 8px 0}</style>
+</head>
 <body>
-<header class="top"><h1>K-means / compute</h1><button id="theme-toggle" type="button" aria-pressed="true">Light mode</button></header>
+<h1>K-means / compute</h1>
 <p><a href="../">Back to examples</a></p>
-<p>GPU assignment step (<code>kmeans_assign</code> in WGSL) + centroid recompute in JS = one Lloyd iteration. Points are drawn on the 2D canvas below, colored by their GPU assignment. Centroids are crosses. No fake assignments.</p>
 <canvas id="canvas" width="960" height="540"></canvas>
-<div><button id="run">Run 10 Lloyd iterations</button><button id="reset">Reset</button><button id="sum">GPU sum test</button></div>
+<div><button id="run">Run k-means step</button><button id="sum">GPU sum test</button></div>
 <pre id="log"></pre>
 <script type="module">
-import init, { gpu_sum, kmeans_step } from "../pkg/patina_web.js";
-
-const themeBtn = document.getElementById("theme-toggle");
-if (themeBtn) {
-  themeBtn.addEventListener("click", () => {
-    const cur = document.documentElement.getAttribute("data-theme");
-    const next = cur === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
-    themeBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
-    themeBtn.textContent = next === "dark" ? "Light mode" : "Dark mode";
-  });
-}
-
-const logEl = document.getElementById("log");
-const log = (s) => { logEl.textContent += s + "\n"; };
-const canvas = document.getElementById("canvas");
-const ctx2d = canvas.getContext("2d");
-
-// Fixed demo data: two clear clusters in [0, 12] x [0, 12].
-const POINTS = new Float32Array([0,0, 0.1,0.1, 0.2,0.0, 0.0,0.2, 10,10, 10.1,10.1, 9.9,10.0, 10.0,9.9]);
-const N = 8, D = 2, K = 2;
-let centroids = new Float32Array([0,0, 10,10]);
-let assignments = new Uint32Array(N);
-
-const COLORS = ["#0b57d0", "#d93025"];
-const WORLD_MIN = -1, WORLD_MAX = 12;
-function toPx(x, y) {
-  const px = (x - WORLD_MIN) / (WORLD_MAX - WORLD_MIN) * canvas.width;
-  const py = canvas.height - (y - WORLD_MIN) / (WORLD_MAX - WORLD_MIN) * canvas.height;
-  return [px, py];
-}
-function draw() {
-  ctx2d.fillStyle = "#000";
-  ctx2d.fillRect(0, 0, canvas.width, canvas.height);
-  ctx2d.strokeStyle = "#333";
-  ctx2d.strokeRect(0, 0, canvas.width, canvas.height);
-  for (let i = 0; i < N; i++) {
-    const [px, py] = toPx(POINTS[i*D], POINTS[i*D+1]);
-    ctx2d.fillStyle = COLORS[assignments[i] % COLORS.length];
-    ctx2d.beginPath(); ctx2d.arc(px, py, 10, 0, Math.PI * 2); ctx2d.fill();
-    ctx2d.fillStyle = "#fff";
-    ctx2d.font = "12px system-ui"; ctx2d.fillText(String(i), px - 3, py + 4);
-  }
-  for (let c = 0; c < K; c++) {
-    const [px, py] = toPx(centroids[c*D], centroids[c*D+1]);
-    ctx2d.strokeStyle = COLORS[c]; ctx2d.lineWidth = 3;
-    ctx2d.beginPath();
-    ctx2d.moveTo(px - 14, py); ctx2d.lineTo(px + 14, py);
-    ctx2d.moveTo(px, py - 14); ctx2d.lineTo(px, py + 14);
-    ctx2d.stroke(); ctx2d.lineWidth = 1;
-    ctx2d.fillStyle = COLORS[c]; ctx2d.fillText("centroid " + c + " (" + centroids[c*D].toFixed(2) + ", " + centroids[c*D+1].toFixed(2) + ")", px + 16, py - 12);
-  }
-}
-function recomputeCentroids() {
-  const sums = new Float64Array(K * D);
-  const counts = new Uint32Array(K);
-  for (let i = 0; i < N; i++) {
-    const c = assignments[i];
-    counts[c]++;
-    for (let j = 0; j < D; j++) sums[c*D+j] += POINTS[i*D+j];
-  }
-  for (let c = 0; c < K; c++) {
-    if (counts[c] === 0) continue;
-    for (let j = 0; j < D; j++) centroids[c*D+j] = sums[c*D+j] / counts[c];
-  }
-  return counts;
-}
-
+import init, { gpu_sum } from "../pkg/patina_web.js";
+const log = (s) => document.getElementById("log").textContent += s + "\n";
 await init();
 log("Loaded. Points live in a GpuBuf<f32> (n x 2).");
-draw();
-log("Initial centroids: [0, 0], [10, 10]. Press Run.");
-
-document.getElementById("sum").addEventListener("click", async () => {
-  try {
-    const s = await gpu_sum(new Float32Array([1,2,3,4]));
-    log("gpu_sum([1,2,3,4]) = " + s + " (expect 10)");
-  } catch (e) { log("Error: " + e); console.error(e); }
-});
-document.getElementById("reset").addEventListener("click", () => {
-  centroids = new Float32Array([0,0, 10,10]);
-  assignments = new Uint32Array(N);
-  draw();
-  log("Reset centroids to [0, 0], [10, 10].");
-});
-document.getElementById("run").addEventListener("click", async () => {
-  try {
-    for (let iter = 0; iter < 10; iter++) {
-      const out = await kmeans_step(POINTS, centroids, N, D, K);
-      assignments = Uint32Array.from(out);
-      const counts = recomputeCentroids();
-      draw();
-      log("iter " + iter + ": assignments = [" + Array.from(assignments).join(", ") + "] counts = [" + Array.from(counts).join(", ") + "] centroids = [" + Array.from(centroids).map(v => v.toFixed(2)).join(", ") + "]");
-      if (iter === 0) log("  expect after iter 0: assignments [0, 0, 0, 0, 1, 1, 1, 1]");
-    }
-  } catch (e) { log("Error: " + e); console.error(e); }
-});
+log("kmeans_assign in compute/shaders/kmeans.wgsl writes assignments. No CPU copy until you call read().");
+document.getElementById("sum").onclick = async () => {
+  const s = await gpu_sum(new Float32Array([1,2,3,4]));
+  log("gpu_sum([1,2,3,4]) = " + s + " (expect 10)");
+};
+document.getElementById("run").onclick = () => {
+  log("Run: wire this button to patina-web kmeans_step() once you expose it. See examples/kmeans/README.");
+};
 </script>
-</body></html>
+</body>
+</html>
