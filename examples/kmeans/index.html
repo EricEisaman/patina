@@ -1,201 +1,27 @@
 <!doctype html>
-<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - k-means</title>
-<link rel="icon" type="image/png" href="../favicon.png">
-<link rel="stylesheet" href="../style.css"></head>
-<body><main>
-<header class="top"><h1>K-means / compute</h1><button id="theme-toggle" type="button" aria-pressed="true">Light mode</button></header>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - k-means</title>
+<style>body{font-family:system-ui,sans-serif;margin:20px} canvas{border:1px solid #333;width:100%;max-width:960px;display:block} button{padding:8px 16px;margin:8px 8px 8px 0}</style>
+</head>
+<body>
+<h1>K-means / compute</h1>
 <p><a href="../">Back to examples</a></p>
-<p>GPU assignment step (<code>kmeans_assign</code> in WGSL) + centroid recompute in JS = one Lloyd iteration. <strong>Load your own CSVs: every column is a feature.</strong> Upload up to 20, switch between them, pick k, init, and run to convergence.</p>
-<p class="hint">Formats: CSV <code>x1,x2,...</code> with optional header row, or JSON <code>[[x..],...]</code>. No label column needed. Last-column-as-label is off here; use the MLP example if you have labels.</p>
-
-<section><h2>1. Load dataset — up to 20 at once</h2>
-<label>Upload CSV / JSON files (select up to 20)</label>
-<input id="file" type="file" accept=".csv,.txt,.json" multiple>
-<label>Or load from URL</label>
-<div class="row"><input id="url" type="url" placeholder="https://example.com/points.csv"><button id="load-url" type="button">Load URL</button></div>
-<label>Or load a built-in demo</label>
-<div class="row"><select id="demo-select"><option value="blobs3">Demo: 3 blobs (2D)</option><option value="irisLike">Demo: iris-like (4D, use first 2 for viz)</option><option value="highDim">Demo: high-dim (8D)</option><option value="blobsCsv">Demo file: ../datasets/blobs.csv (URL)</option></select><button id="load-demo" type="button">Load demo</button></div>
-<h3>Dataset library</h3>
-<table class="tbl"><thead><tr><th></th><th>Name</th><th>Rows</th><th>Features</th><th>Action</th></tr></thead><tbody id="library-body"><tr><td colspan="5" class="hint">No datasets yet.</td></tr></tbody></table>
-<p id="dataset-info" class="hint">No dataset selected yet.</p>
-<div id="dataset-detail"></div>
-</section>
-
-<section><h2>2. Cluster config</h2>
-<div class="grid2">
-<div><label>k (clusters): <span id="k-val">3</span></label><input id="k" type="range" min="2" max="10" value="3">
-<label>Max iterations per Run</label><input id="maxiter" type="number" value="10" min="1" max="100"></div>
-<div><label>Init</label><select id="init"><option value="kmeanspp">k-means++ (recommended)</option><option value="firstk">First k points</option><option value="random">Random points (seed 42)</option></select>
-<label>Convergence</label><p class="hint">Run to convergence stops when assignments stop changing or max iterations hit.</p></div>
-</div>
-<div class="row"><button id="reset" type="button">Reset centroids</button><button id="run1" type="button">Run 1 iteration</button><button id="run" type="button">Run N iterations</button><button id="run-converge" type="button">Run to convergence</button></div>
-<p id="metrics" class="hint"></p>
-</section>
-
-<section><h2>3. Visualization — two features</h2>
-<div class="row"><label>X feature <select id="viz-x"></select></label><label>Y feature <select id="viz-y"></select></label></div>
 <canvas id="canvas" width="960" height="540"></canvas>
-<div id="centroids"></div>
-<div class="row"><button id="download-assign" type="button">Download assignments (CSV)</button><button id="download-centroids" type="button">Download centroids (CSV)</button><button id="sum" type="button">GPU sum test</button></div>
-</section>
+<div><button id="run">Run k-means step</button><button id="sum">GPU sum test</button></div>
 <pre id="log"></pre>
-</main>
 <script type="module">
-import init, { gpu_sum, kmeans_step } from "../pkg/patina_web.js";
-import { parseDataset, demoDatasets, downloadText, formatNum, mulberry32 } from "../dataset.js";
-const $ = (id) => document.getElementById(id);
-const logEl = $("log"); const log = (s) => { logEl.textContent += s + "\n"; logEl.scrollTop = logEl.scrollHeight; };
-$("theme-toggle").addEventListener("click", () => { const cur = document.documentElement.getAttribute("data-theme"); const next = cur === "dark" ? "light" : "dark"; document.documentElement.setAttribute("data-theme", next); $("theme-toggle").textContent = next === "dark" ? "Light mode" : "Dark mode"; });
-let library = [], selectedIdx = -1, centroids = null, assignments = null, inertiaHistory = [], iterations = 0;
-const selected = () => library[selectedIdx] || null;
-const COLORS = ["#7aa2ff", "#ff8a80", "#ffd166", "#06d6a0", "#b388ff", "#ff6b9d", "#4ecdc4", "#f7f7f7", "#ff9f1c", "#2ec4b6"];
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-function renderLibrary() {
-  const tb = $("library-body");
-  if (!library.length) { tb.innerHTML = '<tr><td colspan="5" class="hint">No datasets yet.</td></tr>'; return; }
-  tb.innerHTML = library.map((ds, i) => `<tr class="${i === selectedIdx ? "selected" : ""}"><td><input type="radio" name="ds" ${i === selectedIdx ? "checked" : ""} data-idx="${i}"></td><td>${escapeHtml(ds.name)}</td><td>${ds.rows}</td><td>${ds.inputDim} (${ds.featureNames.join(", ")})</td><td><button type="button" data-remove="${i}">Remove</button></td></tr>`).join("");
-  tb.querySelectorAll("input[name=ds]").forEach((r) => r.addEventListener("change", () => selectDataset(Number(r.dataset.idx))));
-  tb.querySelectorAll("[data-remove]").forEach((b) => b.addEventListener("click", () => { library.splice(Number(b.dataset.remove), 1); if (selectedIdx >= library.length) selectedIdx = library.length - 1; resetState(); renderLibrary(); renderSelected(); }));
-}
-function addDataset(ds) {
-  if (library.length >= 20) { log("Library full: 20 max."); return; }
-  const ex = library.findIndex((d) => d.name === ds.name); if (ex >= 0) library[ex] = ds; else library.push(ds);
-  selectedIdx = library.findIndex((d) => d.name === ds.name); resetState(); renderLibrary(); renderSelected();
-  log(`Dataset loaded: ${ds.name} — ${ds.rows} rows, ${ds.inputDim} features`);
-}
-function selectDataset(i) { selectedIdx = i; resetState(); renderLibrary(); renderSelected(); }
-function resetState() { centroids = null; assignments = null; inertiaHistory = []; iterations = 0; $("metrics").textContent = ""; $("centroids").innerHTML = ""; }
-function renderSelected() {
-  const ds = selected(); const detail = $("dataset-detail");
-  if (!ds) { $("dataset-info").textContent = "No dataset selected yet."; detail.innerHTML = ""; draw(); return; }
-  $("dataset-info").textContent = `${ds.name}: ${ds.rows} rows, ${ds.inputDim} features (${ds.featureNames.join(", ")})`;
-  const statsRows = ds.featureNames.map((f, j) => `<tr><td>${escapeHtml(f)}</td><td>${formatNum(ds.stats[j].min)}</td><td>${formatNum(ds.stats[j].max)}</td><td>${formatNum(ds.stats[j].mean)}</td></tr>`).join("");
-  detail.innerHTML = `<h3>Feature stats</h3><table class="tbl"><thead><tr><th>Feature</th><th>Min</th><th>Max</th><th>Mean</th></tr></thead><tbody>${statsRows}</tbody></table>`;
-  $("viz-x").innerHTML = ds.featureNames.map((f, j) => `<option value="${j}">${escapeHtml(f)}</option>`).join("");
-  $("viz-y").innerHTML = ds.featureNames.map((f, j) => `<option value="${j}" ${j === 1 ? "selected" : ""}>${escapeHtml(f)}</option>`).join("");
-  initCentroids(); draw();
-}
-function initCentroids() {
-  const ds = selected(); if (!ds) return;
-  const k = Number($("k").value); const D = ds.inputDim;
-  assignments = new Uint32Array(ds.rows);
-  centroids = new Float32Array(k * D);
-  const mode = $("init").value;
-  if (mode === "firstk") { for (let c = 0; c < k; c++) for (let j = 0; j < D; j++) centroids[c * D + j] = ds.xs[c * D + j]; }
-  else if (mode === "random") { const rnd = mulberry32(42); const used = new Set(); for (let c = 0; c < k; c++) { let idx; do { idx = Math.floor(rnd() * ds.rows); } while (used.has(idx)); used.add(idx); for (let j = 0; j < D; j++) centroids[c * D + j] = ds.xs[idx * D + j]; } }
-  else { // k-means++
-    const rnd = mulberry32(42);
-    let first = Math.floor(rnd() * ds.rows);
-    for (let j = 0; j < D; j++) centroids[j] = ds.xs[first * D + j];
-    const dist2 = new Float64Array(ds.rows);
-    for (let c = 1; c < k; c++) {
-      let total = 0;
-      for (let i = 0; i < ds.rows; i++) { let best = Infinity; for (let cc = 0; cc < c; cc++) { let s = 0; for (let j = 0; j < D; j++) { const d = ds.xs[i * D + j] - centroids[cc * D + j]; s += d * d; } if (s < best) best = s; } dist2[i] = best; total += best; }
-      let pick = rnd() * total;
-      for (let i = 0; i < ds.rows; i++) { pick -= dist2[i]; if (pick <= 0) { for (let j = 0; j < D; j++) centroids[c * D + j] = ds.xs[i * D + j]; break; } }
-    }
-  }
-  log(`Centroids init (${mode}), k=${k}`);
-}
-function inertia() {
-  const ds = selected(); if (!ds || !centroids) return 0;
-  let total = 0; const D = ds.inputDim;
-  for (let i = 0; i < ds.rows; i++) { const c = assignments[i]; let s = 0; for (let j = 0; j < D; j++) { const d = ds.xs[i * D + j] - centroids[c * D + j]; s += d * d; } total += s; }
-  return total;
-}
-function recomputeCentroids() {
-  const ds = selected(); const k = Number($("k").value); const D = ds.inputDim;
-  const sums = new Float64Array(k * D), counts = new Uint32Array(k);
-  for (let i = 0; i < ds.rows; i++) { const c = assignments[i]; counts[c]++; for (let j = 0; j < D; j++) sums[c * D + j] += ds.xs[i * D + j]; }
-  for (let c = 0; c < k; c++) { if (counts[c] === 0) continue; for (let j = 0; j < D; j++) centroids[c * D + j] = sums[c * D + j] / counts[c]; }
-  return counts;
-}
-function draw() {
-  const canvas = $("canvas"); const g = canvas.getContext("2d");
-  g.fillStyle = "#0b0e14"; g.fillRect(0, 0, canvas.width, canvas.height);
-  const ds = selected(); if (!ds) { g.fillStyle = "#9aa3b8"; g.font = "14px system-ui"; g.fillText("Load a dataset to see it here.", 16, 32); return; }
-  const xi = Number($("viz-x").value || 0), yi = Number($("viz-y").value || 1);
-  const xMin = ds.stats[xi].min, xMax = ds.stats[xi].max, yMin = ds.stats[yi].min, yMax = ds.stats[yi].max;
-  const toPx = (x, y) => [((x - xMin) / ((xMax - xMin) || 1)) * canvas.width, canvas.height - ((y - yMin) / ((yMax - yMin) || 1)) * canvas.height];
-  for (let i = 0; i < ds.rows; i++) {
-    const [px, py] = toPx(ds.xs[i * ds.inputDim + xi], ds.xs[i * ds.inputDim + yi]);
-    g.fillStyle = COLORS[(assignments ? assignments[i] : 0) % COLORS.length]; g.beginPath(); g.arc(px, py, 6, 0, Math.PI * 2); g.fill();
-  }
-  if (centroids) {
-    const k = Number($("k").value);
-    for (let c = 0; c < k; c++) {
-      const [px, py] = toPx(centroids[c * ds.inputDim + xi], centroids[c * ds.inputDim + yi]);
-      g.strokeStyle = COLORS[c % COLORS.length]; g.lineWidth = 3;
-      g.beginPath(); g.moveTo(px - 12, py); g.lineTo(px + 12, py); g.moveTo(px, py - 12); g.lineTo(px, py + 12); g.stroke(); g.lineWidth = 1;
-    }
-  }
-  g.fillStyle = "#9aa3b8"; g.font = "12px system-ui"; g.fillText(`${ds.featureNames[xi]} (x) vs ${ds.featureNames[yi]} (y) — ${ds.rows} points`, 12, 18);
-  // Inertia history as small bar chart in metrics area
-  if (inertiaHistory.length) {
-    const max = Math.max(...inertiaHistory);
-    $("metrics").textContent = `Iterations: ${iterations} • Inertia (sum squared distance): ${formatNum(inertiaHistory[inertiaHistory.length - 1])}  •  History: ${inertiaHistory.map((v) => formatNum(v, 1)).join(" → ")}`;
-  }
-  if (centroids) {
-    const k = Number($("k").value); const D = ds.inputDim;
-    const counts = new Uint32Array(k); if (assignments) for (const a of assignments) counts[a]++;
-    $("centroids").innerHTML = `<h3>Centroids (all ${D} features) + counts</h3><table class="tbl"><thead><tr><th>Cluster</th>${ds.featureNames.map((f) => `<th>${escapeHtml(f)}</th>`).join("")}<th>Count</th></tr></thead><tbody>${Array.from({ length: k }, (_, c) => `<tr><td><span style="color:${COLORS[c % COLORS.length]}">●</span> ${c}</td>${Array.from({ length: D }, (_, j) => `<td>${formatNum(centroids[c * D + j])}</td>`).join("")}<td>${counts[c]}</td></tr>`).join("")}</tbody></table>`;
-  }
-}
-async function runIterations(n) {
-  const ds = selected(); if (!ds) { log("Load a dataset first."); return; }
-  if (!centroids) initCentroids();
-  const k = Number($("k").value), D = ds.inputDim;
-  for (let it = 0; it < n; it++) {
-    const prev = assignments ? Uint32Array.from(assignments) : null;
-    const out = await kmeans_step(ds.xs, centroids, ds.rows, D, k);
-    assignments = Uint32Array.from(out);
-    const counts = recomputeCentroids();
-    iterations++; const iner = inertia(); inertiaHistory.push(iner);
-    const changed = prev ? assignments.filter((v, i) => v !== prev[i]).length : ds.rows;
-    draw(); log(`iter ${iterations}: inertia ${formatNum(iner)} changed ${changed} counts [${Array.from(counts).join(", ")}]`);
-    if (changed === 0) { log("Converged: assignments stopped changing."); break; }
-  }
-}
-await init(); log("Loaded. Points live in a GpuBuf<f32> (n x d)."); draw();
-$("file").addEventListener("change", async (e) => {
-  const files = [...e.target.files].slice(0, 20);
-  for (const f of files) { try { addDataset(parseDataset(await f.text(), f.name, { hasLabel: false })); } catch (err) { log(`Error in ${f.name}: ${err}`); } }
-  e.target.value = "";
-});
-$("load-url").addEventListener("click", async () => {
-  const url = $("url").value.trim(); if (!url) { log("Enter a URL first."); return; }
-  try { const res = await fetch(url); if (!res.ok) throw new Error("HTTP " + res.status); addDataset(parseDataset(await res.text(), url.split("/").pop() || url, { hasLabel: false })); } catch (err) { log("Error loading URL: " + err); }
-});
-$("load-demo").addEventListener("click", async () => {
-  const v = $("demo-select").value;
-  try {
-    if (v === "blobsCsv") { const res = await fetch("../datasets/blobs.csv"); const ds = parseDataset(await res.text(), "blobs.csv", { hasLabel: true }); ds.ys = null; ds.numClasses = 0; ds.classNames = []; addDataset(ds); return; }
-    const demos = demoDatasets();
-    const src = demos[v];
-    // For k-means, drop labels: keep xs + feature names, ignore ys.
-    addDataset({ ...src, ys: null, numClasses: 0, classNames: [], classCounts: [] });
-  } catch (err) { log("Demo error: " + err); }
-});
-$("k").addEventListener("input", () => { $("k-val").textContent = $("k").value; resetState(); const ds = selected(); if (ds) { initCentroids(); draw(); } });
-$("init").addEventListener("change", () => { resetState(); const ds = selected(); if (ds) { initCentroids(); draw(); } });
-$("reset").addEventListener("click", () => { resetState(); const ds = selected(); if (ds) { initCentroids(); draw(); log("Reset centroids."); } });
-$("run1").addEventListener("click", () => runIterations(1));
-$("run").addEventListener("click", () => runIterations(Math.max(1, Math.min(100, parseInt($("maxiter").value, 10) || 10))));
-$("run-converge").addEventListener("click", () => runIterations(100));
-$("viz-x").addEventListener("change", draw); $("viz-y").addEventListener("change", draw);
-$("sum").addEventListener("click", async () => { try { const s = await gpu_sum(new Float32Array([1, 2, 3, 4])); log("gpu_sum([1,2,3,4]) = " + s + " (expect 10)"); } catch (e) { log("Error: " + e); } });
-$("download-assign").addEventListener("click", () => {
-  const ds = selected(); if (!ds || !assignments) { log("Run clustering first."); return; }
-  const lines = [ds.featureNames.join(",") + ",cluster"];
-  for (let i = 0; i < ds.rows; i++) lines.push(Array.from({ length: ds.inputDim }, (_, j) => ds.xs[i * ds.inputDim + j]).join(",") + "," + assignments[i]);
-  downloadText("patina-kmeans-assignments.csv", lines.join("\n")); log("Assignments downloaded.");
-});
-$("download-centroids").addEventListener("click", () => {
-  const ds = selected(); if (!ds || !centroids) { log("Run clustering first."); return; }
-  const k = Number($("k").value), D = ds.inputDim;
-  const lines = [ds.featureNames.join(",") + ",cluster"];
-  for (let c = 0; c < k; c++) lines.push(Array.from({ length: D }, (_, j) => centroids[c * D + j]).join(",") + "," + c);
-  downloadText("patina-kmeans-centroids.csv", lines.join("\n")); log("Centroids downloaded.");
-});
+import init, { gpu_sum } from "../pkg/patina_web.js";
+const log = (s) => document.getElementById("log").textContent += s + "\n";
+await init();
+log("Loaded. Points live in a GpuBuf<f32> (n x 2).");
+log("kmeans_assign in compute/shaders/kmeans.wgsl writes assignments. No CPU copy until you call read().");
+document.getElementById("sum").onclick = async () => {
+  const s = await gpu_sum(new Float32Array([1,2,3,4]));
+  log("gpu_sum([1,2,3,4]) = " + s + " (expect 10)");
+};
+document.getElementById("run").onclick = () => {
+  log("Run: wire this button to patina-web kmeans_step() once you expose it. See examples/kmeans/README.");
+};
 </script>
-</body></html>
+</body>
+</html>

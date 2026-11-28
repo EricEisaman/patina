@@ -18,8 +18,6 @@ pub struct Kernels {
     pub hist_bgl: wgpu::BindGroupLayout,
     pub kmeans: wgpu::ComputePipeline,
     pub kmeans_bgl: wgpu::BindGroupLayout,
-    pub mlp_dense: wgpu::ComputePipeline,
-    pub mlp_bgl: wgpu::BindGroupLayout,
 }
 
 impl Kernels {
@@ -63,20 +61,12 @@ impl Kernels {
         let (kmeans, kmeans_bgl) = mk(
             include_str!("../shaders/kmeans.wgsl"),
             &[bgl_entry(0, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(1, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(2, wgpu::BufferBindingType::Storage { read_only: false }), bgl_entry(3, wgpu::BufferBindingType::Uniform)],
-            "kmeans_assign",
+            "assign",
         );
-        let (mlp_dense, mlp_bgl) = mk(
-            include_str!("../shaders/mlp_dense.wgsl"),
-            &[bgl_entry(0, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(1, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(2, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(3, wgpu::BufferBindingType::Storage { read_only: false }), bgl_entry(4, wgpu::BufferBindingType::Uniform)],
-            "main",
-        );
-        Self { reduce, reduce_bgl, matmul, matmul_bgl, histogram, hist_bgl, kmeans, kmeans_bgl, mlp_dense, mlp_bgl }
+        Self { reduce, reduce_bgl, matmul, matmul_bgl, histogram, hist_bgl, kmeans, kmeans_bgl }
     }
 
     pub async fn sum(&self, ctx: &GpuContext, col: &GpuBuf<f32>) -> f32 {
-        if col.len == 0 {
-            return 0.0;
-        }
         let mut cur_len = col.len as u32;
         let mut src: wgpu::Buffer = col.raw.clone();
         loop {
@@ -143,7 +133,6 @@ impl Kernels {
     }
 
     pub fn histogram(&self, ctx: &GpuContext, col: &GpuBuf<f32>, bins: u32, min: f32, max: f32) -> GpuBuf<u32> {
-        assert!(bins > 0, "histogram bins must be > 0");
         let out = GpuBuf::<u32>::zeros(ctx, bins as usize, wgpu::BufferUsages::STORAGE);
         #[repr(C)] #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
         struct HParams { n: u32, bins: u32, min: f32, max: f32 }
@@ -175,10 +164,6 @@ impl Kernels {
     /// One k-means assignment step. `points` is n x d, `centroids` is k x d.
     /// Returns assignments (n u32). Caller recomputes centroids (or runs a second kernel).
     pub fn kmeans_assign(&self, ctx: &GpuContext, points: &GpuBuf<f32>, n: u32, d: u32, centroids: &GpuBuf<f32>, k: u32) -> GpuBuf<u32> {
-        assert!(k > 0 && d > 0, "kmeans needs k > 0 and d > 0");
-        if n == 0 {
-            return GpuBuf::<u32>::zeros(ctx, 0, wgpu::BufferUsages::STORAGE);
-        }
         let out = GpuBuf::<u32>::zeros(ctx, n as usize, wgpu::BufferUsages::STORAGE);
         let params = {
             use wgpu::util::DeviceExt;
@@ -204,37 +189,5 @@ impl Kernels {
         }
         ctx.queue.submit([enc.finish()]);
         out
-    }
-
-    /// One dense layer on the GPU: C = relu(A * B + bias) if relu, else C = A * B + bias.
-    /// A is m x k, B is k x n, bias is n, C is m x n. All row-major f32.
-    pub fn dense(&self, ctx: &GpuContext, a: &GpuBuf<f32>, m: u32, k: u32, b: &GpuBuf<f32>, n: u32, bias: &GpuBuf<f32>, relu: bool) -> GpuBuf<f32> {
-        assert!(m > 0 && k > 0 && n > 0, "dense needs m > 0, k > 0, n > 0");
-        let c = GpuBuf::<f32>::zeros(ctx, (m * n) as usize, wgpu::BufferUsages::STORAGE);
-        let params = {
-            use wgpu::util::DeviceExt;
-            ctx.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: None, contents: bytemuck::bytes_of(&[m, k, n, relu as u32]), usage: wgpu::BufferUsages::UNIFORM,
-            })
-        };
-        let bg = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None, layout: &self.mlp_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: a.raw.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: b.raw.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: bias.raw.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: c.raw.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: params.as_entire_binding() },
-            ],
-        });
-        let mut enc = ctx.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = enc.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&self.mlp_dense);
-            pass.set_bind_group(0, &bg, &[]);
-            pass.dispatch_workgroups(n.div_ceil(16), m.div_ceil(16), 1);
-        }
-        ctx.queue.submit([enc.finish()]);
-        c
     }
 }
