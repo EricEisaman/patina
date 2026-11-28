@@ -1,24 +1,95 @@
 <!doctype html>
-<html>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - MLP</title>
-<style>body{font-family:system-ui,sans-serif;margin:20px} button{padding:8px 16px}</style>
+<html lang="en" data-theme="dark"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>patina — MLP</title>
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
 </head>
-<body>
-<h1>MLP / dl</h1>
-<p><a href="../">Back to examples</a></p>
-<p>Burn MLP: 784 -&gt; 128 -&gt; 10. Runs on <code>Device::wgpu()</code> with CPU fallback.</p>
-<button id="run">Run forward pass</button>
-<pre id="log"></pre>
+<body><div class="wrap">
+<header class="site">
+<a class="brand" href="../"><span class="brand-dot"></span><span class="brand-mark">patina</span><span class="brand-sub">03 / KernelMlp</span></a>
+<nav class="site-nav"><a href="../">Hub</a><a href="../triangle/">3D</a><a href="../kmeans/">K-means</a><a href="./" aria-current="page">MLP</a><button class="theme-btn" id="theme-toggle" type="button">Light mode</button></nav>
+</header>
+<main>
+<section class="hero">
+<p class="eyebrow">03 — dl / KernelMlpModel · train_synthetic</p>
+<h1>MLP<br><span class="outline">trains on</span> <span class="accent">GPU.</span></h1>
+<p class="lede">Train runs in Rust on the single <code>GpuContext</code>. JS only calls the API and draws the loss it gets back. Synthetic data only. KernelMlp in Rust, one runtime, no fallback.</p>
+<div class="meta-row"><span class="pill live"><span id="train-status">Ready</span></span><span class="pill"><strong>4 → hidden → 3</strong></span><span class="pill"><strong>50</strong>&nbsp; epochs · <strong>20</strong>&nbsp; per class</span></div>
+</section>
+<section class="panel"><h2>Train</h2><p>Pick hidden size and learning rate, then train. The loss curve is the real return value from <code>train_synthetic</code> in Rust.</p>
+<div class="row">
+<div class="field" style="min-width:160px"><label for="hidden">Hidden</label><select id="hidden"><option>8</option><option selected>16</option><option>32</option></select></div>
+<div class="field" style="min-width:160px"><label for="lr">Learning rate</label><select id="lr"><option>0.05</option><option selected>0.1</option><option>0.2</option></select></div>
+<div style="align-self:flex-end"><button class="btn btn-primary" id="train" type="button">Train 50 epochs</button></div>
+</div>
+<div class="stage" style="margin-top:18px"><span class="stage-tag">Loss · per epoch</span><canvas id="loss" width="640" height="200" style="aspect-ratio:16/5"></canvas><span class="stage-hint"><span id="loss-range">No run yet</span></span></div>
+</section>
+<section class="panel"><h2>Probe after training</h2><p>Synthetic classes are blocks of ones: class 0 is <code>[1,0,0,0]</code>, class 1 is <code>[0,1,0,0]</code>, class 2 is <code>[0,0,1,0]</code>, plus tiny deterministic noise in training. Probe calls real <code>predict()</code> on the trained GPU weights.</p>
+<div class="row"><button class="btn" id="probe0" type="button">Probe class 0</button><button class="btn" id="probe1" type="button">Probe class 1</button><button class="btn" id="probe2" type="button">Probe class 2</button><span class="hint" id="probe-result">Train first, then probe.</span></div>
+</section>
+<section class="panel"><h2>How it fits</h2><p><code>Dataset::synthetic_block(4, 3, 20)</code> builds 60 samples in Rust. <code>KernelMlpModel</code> owns weights, config, kernels, and the <code>GpuContext</code>. JS never trains, never holds weights.</p></section>
+<pre class="log" id="log"></pre>
+</main>
+<footer><span>patina — 03 / KernelMlp</span><a href="../">Back to hub</a></footer>
+</div>
 <script type="module">
-import init from "../pkg/patina_web.js";
-const log = (s) => document.getElementById("log").textContent += s + "\n";
-await init();
-log("Loaded patina-web. Burn owns its own wgpu runtime.");
-log("v1 exchanges data via staging buffers. See dl/src/mlp.rs from_gpu_buf().");
-document.getElementById("run").onclick = () => {
-  log("Wire this button to a wasm-bindgen classify_flat() export when you add it to patina-web.");
-  log("Keep the input as a flat 784 f32 array for MNIST-style input.");
-};
+import init, { init_compute, KernelMlpModel } from "../pkg/patina_web.js";
+const $ = (id) => document.getElementById(id);
+const log = (s) => { $("log").textContent += s + "\n"; };
+$("theme-toggle").addEventListener("click", () => { const cur = document.documentElement.getAttribute("data-theme"); const next = cur === "dark" ? "light" : "dark"; document.documentElement.setAttribute("data-theme", next); $("theme-toggle").textContent = next === "dark" ? "Light mode" : "Dark mode"; });
+await init(); await init_compute();
+log("GPU ready. init_compute done.");
+let model = null;
+function drawLoss(losses) {
+  const c = $("loss"); const g = c.getContext("2d");
+  const W = c.width, H = c.height;
+  g.clearRect(0, 0, W, H);
+  g.strokeStyle = "rgba(255,255,255,0.12)"; g.lineWidth = 1;
+  for (let y = 20; y < H; y += 40) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+  if (!losses.length) return;
+  const max = Math.max(...losses); const min = Math.min(...losses); const range = Math.max(1e-6, max - min);
+  $("loss-range").textContent = `Loss ${min.toFixed(4)} to ${max.toFixed(4)}`;
+  g.fillStyle = "rgba(255,255,255,0.6)"; g.font = "11px JetBrains Mono, monospace"; g.textAlign = "left";
+  g.fillText(max.toFixed(3), 8, 16); g.fillText(min.toFixed(3), 8, H - 8);
+  const pts = losses.map((v, i) => [(i / Math.max(1, losses.length - 1)) * (W - 20) + 10, 10 + (1 - (v - min) / range) * (H - 20)]);
+  g.beginPath(); pts.forEach(([x, y], i) => { if (i === 0) g.moveTo(x, y); else g.lineTo(x, y); });
+  g.strokeStyle = "#D9A06F"; g.lineWidth = 2.5; g.stroke();
+  g.lineTo(pts[pts.length - 1][0], H); g.lineTo(pts[0][0], H); g.closePath();
+  g.fillStyle = "rgba(217,160,111,0.18)"; g.fill();
+  const [lx, ly] = pts[pts.length - 1];
+  g.beginPath(); g.arc(lx, ly, 5, 0, Math.PI * 2); g.fillStyle = "#D9A06F"; g.fill();
+}
+$("train").addEventListener("click", async () => {
+  const btn = $("train"); const status = $("train-status"); btn.disabled = true;
+  try {
+    const hidden = Number($("hidden").value); const lr = Number($("lr").value);
+    if (!model || model.input_dim() !== 4 || model.hidden_dim() !== hidden || model.output_dim() !== 3) {
+      model = KernelMlpModel.create(4, hidden, 3, lr);
+    } else { model.set_learning_rate(lr); }
+    status.textContent = "Training 50 epochs…";
+    const losses = await model.train_synthetic(20, 50);
+    const arr = Array.from(losses);
+    status.textContent = "Done · final loss " + arr[arr.length - 1].toFixed(4);
+    drawLoss(arr);
+    $("probe-result").textContent = "Trained. Probe now.";
+    log("train done, final loss " + arr[arr.length - 1].toFixed(4) + ", losses: " + arr.map((v) => v.toFixed(4)).join(", "));
+  } catch (e) { log("Error: " + e); console.error(e); }
+  finally { btn.disabled = false; }
+});
+async function probe(cls, vec) {
+  if (!model) { $("probe-result").textContent = "Train first, then probe."; return; }
+  try {
+    const pred = await model.predict(new Float32Array(vec));
+    const ok = pred === cls ? "correct" : "wrong";
+    $("probe-result").textContent = `Probe [${vec.join(",")}] -> predict ${pred} (expect ${cls}) · ${ok}`;
+    log(`probe [${vec.join(",")}] -> ${pred} (expect ${cls})`);
+  } catch (e) { log("Probe error: " + e); }
+}
+$("probe0").addEventListener("click", () => probe(0, [1,0,0,0]));
+$("probe1").addEventListener("click", () => probe(1, [0,1,0,0]));
+$("probe2").addEventListener("click", () => probe(2, [0,0,1,0]));
 </script>
-</body>
-</html>
+</body></html>
