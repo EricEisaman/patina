@@ -11,6 +11,9 @@ impl Column {
     }
     pub async fn sum(&self, ctx: &GpuContext, k: &Kernels) -> f32 { k.sum(ctx, &self.buf).await }
     pub async fn mean(&self, ctx: &GpuContext, k: &Kernels) -> f32 {
+        if self.buf.len == 0 {
+            return 0.0;
+        }
         self.sum(ctx, k).await / self.buf.len as f32
     }
     pub fn histogram(&self, ctx: &GpuContext, k: &Kernels, bins: u32, min: f32, max: f32) -> GpuBuf<u32> {

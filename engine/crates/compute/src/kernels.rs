@@ -67,6 +67,9 @@ impl Kernels {
     }
 
     pub async fn sum(&self, ctx: &GpuContext, col: &GpuBuf<f32>) -> f32 {
+        if col.len == 0 {
+            return 0.0;
+        }
         let mut cur_len = col.len as u32;
         let mut src: wgpu::Buffer = col.raw.clone();
         loop {
@@ -133,6 +136,7 @@ impl Kernels {
     }
 
     pub fn histogram(&self, ctx: &GpuContext, col: &GpuBuf<f32>, bins: u32, min: f32, max: f32) -> GpuBuf<u32> {
+        assert!(bins > 0, "histogram bins must be > 0");
         let out = GpuBuf::<u32>::zeros(ctx, bins as usize, wgpu::BufferUsages::STORAGE);
         #[repr(C)] #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
         struct HParams { n: u32, bins: u32, min: f32, max: f32 }
@@ -164,6 +168,10 @@ impl Kernels {
     /// One k-means assignment step. `points` is n x d, `centroids` is k x d.
     /// Returns assignments (n u32). Caller recomputes centroids (or runs a second kernel).
     pub fn kmeans_assign(&self, ctx: &GpuContext, points: &GpuBuf<f32>, n: u32, d: u32, centroids: &GpuBuf<f32>, k: u32) -> GpuBuf<u32> {
+        assert!(k > 0 && d > 0, "kmeans needs k > 0 and d > 0");
+        if n == 0 {
+            return GpuBuf::<u32>::zeros(ctx, 0, wgpu::BufferUsages::STORAGE);
+        }
         let out = GpuBuf::<u32>::zeros(ctx, n as usize, wgpu::BufferUsages::STORAGE);
         let params = {
             use wgpu::util::DeviceExt;

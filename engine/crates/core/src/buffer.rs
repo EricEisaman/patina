@@ -34,6 +34,9 @@ impl<T: bytemuck::Pod> GpuBuf<T> {
     pub fn len_bytes(&self) -> u64 { (self.len * std::mem::size_of::<T>()) as u64 }
 
     pub async fn read(&self, ctx: &GpuContext) -> Vec<T> {
+        if self.len == 0 {
+            return Vec::new();
+        }
         let size = self.len_bytes();
         let staging = ctx.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("patina-staging"),

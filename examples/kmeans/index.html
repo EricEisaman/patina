@@ -10,18 +10,25 @@
 <div><button id="run">Run k-means step</button><button id="sum">GPU sum test</button></div>
 <pre id="log"></pre>
 <script type="module">
-import init, { gpu_sum } from "../pkg/patina_web.js";
+import init, { gpu_sum, kmeans_step } from "../pkg/patina_web.js";
 const log = (s) => document.getElementById("log").textContent += s + "\n";
 await init();
 log("Loaded. Points live in a GpuBuf<f32> (n x 2).");
-log("kmeans_assign in compute/shaders/kmeans.wgsl writes assignments. No CPU copy until you call read().");
-document.getElementById("sum").onclick = async () => {
-  const s = await gpu_sum(new Float32Array([1,2,3,4]));
-  log("gpu_sum([1,2,3,4]) = " + s + " (expect 10)");
-};
-document.getElementById("run").onclick = () => {
-  log("Run: wire this button to patina-web kmeans_step() once you expose it. See examples/kmeans/README.");
-};
+document.getElementById("sum").addEventListener("click", async () => {
+  try {
+    const s = await gpu_sum(new Float32Array([1,2,3,4]));
+    log("gpu_sum([1,2,3,4]) = " + s + " (expect 10)");
+  } catch (e) { log("Error: " + e); console.error(e); }
+});
+document.getElementById("run").addEventListener("click", async () => {
+  try {
+    // 4 points in 2D, 2 centroids. Points 0,1 near centroid 0; 2,3 near centroid 1.
+    const points = new Float32Array([0,0, 0.1,0.1, 10,10, 10.1,10.1]);
+    const centroids = new Float32Array([0,0, 10,10]);
+    const out = await kmeans_step(points, centroids, 4, 2, 2);
+    log("kmeans_step assignments = [" + Array.from(out).join(", ") + "] (expect 0, 0, 1, 1)");
+  } catch (e) { log("Error: " + e); console.error(e); }
+});
 </script>
 </body>
 </html>

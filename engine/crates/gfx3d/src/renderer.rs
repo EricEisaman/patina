@@ -108,7 +108,12 @@ impl Renderer {
         tex.create_view(&Default::default())
     }
 
-    pub fn resize(&mut self, w: u32, h: u32) { self.depth = Self::make_depth(&self.ctx, self.depth_format, w, h); }
+    pub fn resize(&mut self, w: u32, h: u32) {
+        if w == 0 || h == 0 {
+            return;
+        }
+        self.depth = Self::make_depth(&self.ctx, self.depth_format, w, h);
+    }
 
     pub fn set_camera(&self, view_proj: [[f32; 4]; 4], eye: [f32; 3]) {
         let ubo = CameraUbo { view_proj, eye: [eye[0], eye[1], eye[2], 1.0] };

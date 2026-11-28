@@ -1,24 +1,19 @@
 <!doctype html>
 <html>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - MLP</title>
-<style>body{font-family:system-ui,sans-serif;margin:20px} button{padding:8px 16px}</style>
+<style>body{font-family:system-ui,sans-serif;margin:20px}</style>
 </head>
 <body>
 <h1>MLP / dl</h1>
 <p><a href="../">Back to examples</a></p>
-<p>Burn MLP: 784 -&gt; 128 -&gt; 10. Runs on <code>Device::wgpu()</code> with CPU fallback.</p>
-<button id="run">Run forward pass</button>
+<p>Burn MLP: 784 -&gt; 128 -&gt; 10. Code lives in <code>engine/crates/dl/src/mlp.rs</code>.</p>
+<p>Web build does not include Burn, so no forward pass is exposed from this page. Run it from native or add a <code>dl</code> export to <code>patina-web</code> when you need it in the browser.</p>
 <pre id="log"></pre>
 <script type="module">
 import init from "../pkg/patina_web.js";
 const log = (s) => document.getElementById("log").textContent += s + "\n";
 await init();
-log("Loaded patina-web. Burn owns its own wgpu runtime.");
-log("v1 exchanges data via staging buffers. See dl/src/mlp.rs from_gpu_buf().");
-document.getElementById("run").onclick = () => {
-  log("Wire this button to a wasm-bindgen classify_flat() export when you add it to patina-web.");
-  log("Keep the input as a flat 784 f32 array for MNIST-style input.");
-};
+log("Loaded patina-web (core + compute only). No MLP export in this build.");
 </script>
 </body>
 </html>
