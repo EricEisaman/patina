@@ -1,5 +1,5 @@
 @group(0) @binding(0) var<storage, read> input: array<f32>;
-@group(0) @binding(1) var<storage, read_write> hist: atomic<u32>;
+@group(0) @binding(1) var<storage, read_write> hist: array<atomic<u32>>;
 struct HParams { n: u32, bins: u32, min: f32, max: f32 };
 @group(0) @binding(2) var<uniform> p: HParams;
 
