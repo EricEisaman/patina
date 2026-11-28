@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en" data-theme="dark"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>patina — K-means</title>
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body><div class="wrap">
+<header class="site">
+<a class="brand" href="../"><span class="brand-dot"></span><span class="brand-mark">patina</span><span class="brand-sub">02 / compute</span></a>
+<nav class="site-nav"><a href="../">Hub</a><a href="../triangle/">3D</a><a href="./" aria-current="page">K-means</a><a href="../mlp/">MLP</a><button class="theme-btn" id="theme-toggle" type="button">Light mode</button></nav>
+</header>
+<main>
+<section class="hero">
+<p class="eyebrow">02 — compute / kmeans_step + gpu_sum</p>
+<h1>K-means<br><span class="outline">on the</span> <span class="accent">GPU.</span></h1>
+<p class="lede">Points live in a <code>GpuBuf</code>. Assignments come back from the GPU kernel and are drawn here. JS only calls the API and draws what Rust returns.</p>
+<div class="meta-row"><span class="pill live"><span id="k-status">GPU ready</span></span><span class="pill"><strong>24</strong>&nbsp; points · <strong>2</strong>&nbsp; clusters</span></div>
+</section>
+<section class="panel"><h2>Clusters</h2><p>Two blobs, two centroids. One GPU step assigns every point.</p>
+<div class="stage" style="margin-top:4px"><span class="stage-tag">Assignments · GPU</span><canvas id="kcanvas" width="640" height="360" style="aspect-ratio:16/9"></canvas></div>
+<div class="row" style="margin-top:18px"><button class="btn btn-primary" id="run" type="button">Run k-means step</button><button class="btn" id="sum" type="button">GPU sum test</button><span class="hint" id="assign-hint"></span></div>
+</section>
+<pre class="log" id="log"></pre>
+</main>
+<footer><span>patina — 02 / compute</span><a href="../">Back to hub</a></footer>
+</div>
+<script type="module">
+import init, { init_compute, gpu_sum, kmeans_step } from "../pkg/patina_web.js";
+const $ = (id) => document.getElementById(id);
+const log = (s) => { $("log").textContent += s + "\n"; };
+$("theme-toggle").addEventListener("click", () => { const cur = document.documentElement.getAttribute("data-theme"); const next = cur === "dark" ? "light" : "dark"; document.documentElement.setAttribute("data-theme", next); $("theme-toggle").textContent = next === "dark" ? "Light mode" : "Dark mode"; });
+await init(); await init_compute();
+log("GPU ready.");
+const POINTS = new Float32Array([0,0, 0.2,0.1, -0.1,0.2, 0.1,-0.2, 0.3,0.2, -0.2,-0.1, 0.15,0.3, -0.3,0.05, 0.05,-0.3, 0.25,-0.15, -0.15,0.35, 0.35,0.05, 10,10, 10.2,9.9, 9.8,10.1, 10.1,10.3, 9.9,9.8, 10.3,10, 10,9.7, 9.7,10.3, 10.2,10.2, 9.85,9.9, 10.15,9.85, 9.9,10.25]);
+const CENTROIDS = new Float32Array([0, 0, 10, 10]);
+function draw(assign) {
+  const c = $("kcanvas"); const g = c.getContext("2d");
+  g.clearRect(0, 0, c.width, c.height);
+  const colors = ["#C8FF2E", "#6E8BFF"];
+  for (let i = 0; i < 24; i++) {
+    const x = POINTS[i * 2], y = POINTS[i * 2 + 1];
+    const px = 40 + (x / 10.5) * (c.width - 80);
+    const py = c.height - 40 - (y / 10.5) * (c.height - 80);
+    const col = assign ? colors[assign[i] % 2] : "#9AA3AD";
+    g.beginPath(); g.arc(px, py, 9, 0, Math.PI * 2); g.fillStyle = col; g.fill();
+    g.beginPath(); g.arc(px, py, 9, 0, Math.PI * 2); g.strokeStyle = "rgba(0,0,0,0.35)"; g.stroke();
+  }
+  for (let k = 0; k < 2; k++) {
+    const cx = 40 + (CENTROIDS[k * 2] / 10.5) * (c.width - 80);
+    const cy = c.height - 40 - (CENTROIDS[k * 2 + 1] / 10.5) * (c.height - 80);
+    g.fillStyle = "#fff"; g.fillRect(cx - 7, cy - 7, 14, 14);
+    g.strokeStyle = "#0A0B0E"; g.lineWidth = 2; g.strokeRect(cx - 7, cy - 7, 14, 14);
+  }
+}
+draw(null);
+$("sum").addEventListener("click", async () => {
+  const s = await gpu_sum(new Float32Array([1, 2, 3, 4]));
+  log("gpu_sum([1,2,3,4]) = " + s);
+});
+$("run").addEventListener("click", async () => {
+  const a = await kmeans_step(POINTS, 24, 2, CENTROIDS, 2);
+  const arr = Array.from(a);
+  draw(arr);
+  $("k-status").textContent = "Assigned · " + arr.filter((v) => v === 0).length + " in cluster 0 · " + arr.filter((v) => v === 1).length + " in cluster 1";
+  $("assign-hint").textContent = "assignments: [" + arr.join(", ") + "]";
+  log("kmeans_step assignments = [" + arr.join(", ") + "]");
+});
+</script>
+</body></html>

@@ -1,0 +1,15 @@
+[package]
+name = "patina-dl"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+patina-core = { path = "../core" }
+patina-compute = { path = "../compute" }
+wgpu.workspace = true
+bytemuck.workspace = true
+
+# Burn is inference-only here. No "train" feature: that would pull
+# burn-dataset -> rusqlite -> libsqlite3-sys (C, needs stdio.h, fails on
+# wasm32). Inference needs only wgpu + ndarray, same on native and web.
+burn = { version = "0.21", features = ["wgpu", "ndarray"] }

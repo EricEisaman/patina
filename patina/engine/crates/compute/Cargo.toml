@@ -1,0 +1,9 @@
+[package]
+name = "patina-compute"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+patina-core = { path = "../core" }
+wgpu.workspace = true
+bytemuck.workspace = true

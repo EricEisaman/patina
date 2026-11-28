@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" data-theme="dark"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>patina — examples</title>
+<link rel="icon" type="image/png" href="./favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body><div class="wrap">
+<header class="site">
+<a class="brand" href="./"><span class="brand-dot"></span><span class="brand-mark">patina</span><span class="brand-sub">Scientific Computing System</span></a>
+<nav class="site-nav"><a href="./triangle/">3D</a><a href="./kmeans/">K-means</a><a href="./mlp/">MLP</a><button class="theme-btn" id="theme-toggle" type="button">Light mode</button></nav>
+</header>
+<main>
+<section class="hero">
+<p class="eyebrow">Examples — One GpuContext, one wasm build</p>
+<h1>GPU, <br><span class="outline">in the</span> <span class="accent">browser.</span></h1>
+<p class="lede">Three live demos. Rust owns the GPU, JS only calls the API. Build once with <code>./scripts/build-wasm.sh</code>, serve with <code>python3 examples/serve.py</code>, open this hub.</p>
+<div class="meta-row"><span class="pill live">Wasm ready</span><span class="pill"><strong>3</strong>&nbsp; demos</span><span class="pill"><strong>1</strong>&nbsp; GpuContext</span></div>
+</section>
+<section class="cards" aria-label="Examples">
+<a class="card" href="./triangle/"><span class="card-num">01</span><div><h2>3D Scene</h2><p>Mesh, instances, orbit camera. Drag to orbit, scroll to zoom. Renderer in <code>patina-gfx3d</code>.</p></div><div class="card-foot"><span>gfx3d / render_scene</span><span>Open →</span></div></a>
+<a class="card" href="./kmeans/"><span class="card-num">02</span><div><h2>K-means</h2><p>Points live in a GpuBuf. Assignments come back from the GPU kernel, drawn on canvas.</p></div><div class="card-foot"><span>compute / kmeans_step</span><span>Open →</span></div></a>
+<a class="card" href="./mlp/"><span class="card-num">03</span><div><h2>MLP</h2><p>Trainable KernelMlp. Training runs in Rust on the GPU, loss draws live.</p></div><div class="card-foot"><span>dl / KernelMlpModel</span><span>Open →</span></div></a>
+</section>
+<section class="panel"><h2>How it fits</h2><p>Only <code>patina-web</code> touches the browser. <code>patina-core</code> owns <code>GpuContext</code>. <code>patina-compute</code> owns kernels. <code>patina-gfx3d</code> owns rendering. <code>patina-dl</code> owns inference.</p></section>
+</main>
+<footer><span>patina — SCS</span><a href="https://github.com/EricEisaman/scs">github.com/EricEisaman/scs</a></footer>
+</div>
+<script>
+const btn=document.getElementById("theme-toggle");
+btn.addEventListener("click",()=>{const cur=document.documentElement.getAttribute("data-theme");const next=cur==="dark"?"light":"dark";document.documentElement.setAttribute("data-theme",next);btn.textContent=next==="dark"?"Light mode":"Dark mode";});
+</script>
+</body></html>

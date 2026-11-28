@@ -5,7 +5,7 @@ use std::fmt;
 /// Errors for MLP config, dataset, and training. No panics on user input.
 /// Internal GPU invariants still use debug_assert, not user errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MlpError {
+pub enum KernelMlpError {
     InvalidConfig(String),
     InvalidDataset(String),
     InvalidInput { expected: usize, got: usize },
@@ -15,25 +15,25 @@ pub enum MlpError {
     InvalidEpochs { got: usize },
 }
 
-impl fmt::Display for MlpError {
+impl fmt::Display for KernelMlpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            MlpError::InvalidConfig(m) => write!(f, "invalid MLP config: {m}"),
-            MlpError::InvalidDataset(m) => write!(f, "invalid dataset: {m}"),
-            MlpError::InvalidInput { expected, got } => write!(f, "invalid input: expected {expected} features, got {got}"),
-            MlpError::InvalidLabel { index, label } => write!(f, "invalid label at sample {index}: {label}"),
-            MlpError::NonFinite { index } => write!(f, "non-finite value at flat index {index}"),
-            MlpError::EmptyDataset => write!(f, "dataset is empty"),
-            MlpError::InvalidEpochs { got } => write!(f, "epochs must be 1..=1000, got {got}"),
+            KernelMlpError::InvalidConfig(m) => write!(f, "invalid MLP config: {m}"),
+            KernelMlpError::InvalidDataset(m) => write!(f, "invalid dataset: {m}"),
+            KernelMlpError::InvalidInput { expected, got } => write!(f, "invalid input: expected {expected} features, got {got}"),
+            KernelMlpError::InvalidLabel { index, label } => write!(f, "invalid label at sample {index}: {label}"),
+            KernelMlpError::NonFinite { index } => write!(f, "non-finite value at flat index {index}"),
+            KernelMlpError::EmptyDataset => write!(f, "dataset is empty"),
+            KernelMlpError::InvalidEpochs { got } => write!(f, "epochs must be 1..=1000, got {got}"),
         }
     }
 }
-impl std::error::Error for MlpError {}
+impl std::error::Error for KernelMlpError {}
 
 /// Config for one MLP. All dims and lr are validated at construction.
 /// Seed makes init deterministic. No magic numbers at call sites.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MlpConfig {
+pub struct KernelMlpConfig {
     pub input_dim: usize,
     pub hidden_dim: usize,
     pub output_dim: usize,
@@ -41,26 +41,26 @@ pub struct MlpConfig {
     pub seed: u64,
 }
 
-impl MlpConfig {
-    pub fn new(input_dim: usize, hidden_dim: usize, output_dim: usize, learning_rate: f32, seed: u64) -> Result<Self, MlpError> {
+impl KernelMlpConfig {
+    pub fn new(input_dim: usize, hidden_dim: usize, output_dim: usize, learning_rate: f32, seed: u64) -> Result<Self, KernelMlpError> {
         if input_dim == 0 || hidden_dim == 0 || output_dim == 0 {
-            return Err(MlpError::InvalidConfig("input_dim, hidden_dim, output_dim must all be > 0".into()));
+            return Err(KernelMlpError::InvalidConfig("input_dim, hidden_dim, output_dim must all be > 0".into()));
         }
         if !(learning_rate > 0.0 && learning_rate < 1.0) {
-            return Err(MlpError::InvalidConfig("learning_rate must be in (0, 1)".into()));
+            return Err(KernelMlpError::InvalidConfig("learning_rate must be in (0, 1)".into()));
         }
         Ok(Self { input_dim, hidden_dim, output_dim, learning_rate, seed })
     }
     /// The demo config: 784 -> 128 -> 10, lr 0.1, fixed seed.
-    pub fn mnist(learning_rate: f32) -> Result<Self, MlpError> {
+    pub fn mnist(learning_rate: f32) -> Result<Self, KernelMlpError> {
         Self::new(784, 128, 10, learning_rate, 0x9E37_79B9_7F4A_7C15)
     }
-    pub fn with_learning_rate(self, learning_rate: f32) -> Result<Self, MlpError> {
+    pub fn with_learning_rate(self, learning_rate: f32) -> Result<Self, KernelMlpError> {
         Self::new(self.input_dim, self.hidden_dim, self.output_dim, learning_rate, self.seed)
     }
 }
 
-impl Default for MlpConfig {
+impl Default for KernelMlpConfig {
     fn default() -> Self {
         Self { input_dim: 784, hidden_dim: 128, output_dim: 10, learning_rate: 0.1, seed: 0x9E37_79B9_7F4A_7C15 }
     }
@@ -77,36 +77,36 @@ pub struct Dataset {
 }
 
 impl Dataset {
-    pub fn new(xs: Vec<f32>, ys: Vec<u32>, input_dim: usize, num_classes: usize) -> Result<Self, MlpError> {
+    pub fn new(xs: Vec<f32>, ys: Vec<u32>, input_dim: usize, num_classes: usize) -> Result<Self, KernelMlpError> {
         if input_dim == 0 || num_classes == 0 {
-            return Err(MlpError::InvalidDataset("input_dim and num_classes must be > 0".into()));
+            return Err(KernelMlpError::InvalidDataset("input_dim and num_classes must be > 0".into()));
         }
         if ys.is_empty() {
-            return Err(MlpError::EmptyDataset);
+            return Err(KernelMlpError::EmptyDataset);
         }
         if xs.len() != ys.len() * input_dim {
-            return Err(MlpError::InvalidDataset(format!(
+            return Err(KernelMlpError::InvalidDataset(format!(
                 "xs.len() must equal n_samples * input_dim: got xs.len()={}, n_samples={}, input_dim={}",
                 xs.len(), ys.len(), input_dim
             )));
         }
         for (i, v) in xs.iter().enumerate() {
             if !v.is_finite() {
-                return Err(MlpError::NonFinite { index: i });
+                return Err(KernelMlpError::NonFinite { index: i });
             }
         }
         for (i, y) in ys.iter().enumerate() {
             if *y as usize >= num_classes {
-                return Err(MlpError::InvalidLabel { index: i, label: *y });
+                return Err(KernelMlpError::InvalidLabel { index: i, label: *y });
             }
         }
         Ok(Self { xs, ys, input_dim, num_classes })
     }
     /// Synthetic demo dataset, not MNIST. Each class gets a distinct block
     /// of ones plus small deterministic noise. Documented as synthetic.
-    pub fn synthetic_block(input_dim: usize, num_classes: usize, samples_per_class: usize) -> Result<Self, MlpError> {
+    pub fn synthetic_block(input_dim: usize, num_classes: usize, samples_per_class: usize) -> Result<Self, KernelMlpError> {
         if input_dim == 0 || num_classes == 0 || samples_per_class == 0 {
-            return Err(MlpError::InvalidDataset("synthetic_block needs input_dim, num_classes, samples_per_class > 0".into()));
+            return Err(KernelMlpError::InvalidDataset("synthetic_block needs input_dim, num_classes, samples_per_class > 0".into()));
         }
         let n = num_classes * samples_per_class;
         let mut xs = vec![0.0f32; n * input_dim];
@@ -146,37 +146,37 @@ impl Dataset {
 
 /// Weights for one MLP. Lengths are always checked against a config.
 #[derive(Debug, Clone, PartialEq)]
-pub struct MlpWeights {
+pub struct KernelMlpWeights {
     pub w1: Vec<f32>,
     pub b1: Vec<f32>,
     pub w2: Vec<f32>,
     pub b2: Vec<f32>,
 }
 
-impl MlpWeights {
-    pub fn validate(&self, config: &MlpConfig) -> Result<(), MlpError> {
+impl KernelMlpWeights {
+    pub fn validate(&self, config: &KernelMlpConfig) -> Result<(), KernelMlpError> {
         if self.w1.len() != config.input_dim * config.hidden_dim {
-            return Err(MlpError::InvalidConfig(format!("w1 must be {} (input*hidden), got {}", config.input_dim * config.hidden_dim, self.w1.len())));
+            return Err(KernelMlpError::InvalidConfig(format!("w1 must be {} (input*hidden), got {}", config.input_dim * config.hidden_dim, self.w1.len())));
         }
         if self.b1.len() != config.hidden_dim {
-            return Err(MlpError::InvalidConfig(format!("b1 must be {}, got {}", config.hidden_dim, self.b1.len())));
+            return Err(KernelMlpError::InvalidConfig(format!("b1 must be {}, got {}", config.hidden_dim, self.b1.len())));
         }
         if self.w2.len() != config.hidden_dim * config.output_dim {
-            return Err(MlpError::InvalidConfig(format!("w2 must be {} (hidden*output), got {}", config.hidden_dim * config.output_dim, self.w2.len())));
+            return Err(KernelMlpError::InvalidConfig(format!("w2 must be {} (hidden*output), got {}", config.hidden_dim * config.output_dim, self.w2.len())));
         }
         if self.b2.len() != config.output_dim {
-            return Err(MlpError::InvalidConfig(format!("b2 must be {}, got {}", config.output_dim, self.b2.len())));
+            return Err(KernelMlpError::InvalidConfig(format!("b2 must be {}, got {}", config.output_dim, self.b2.len())));
         }
         for (i, v) in self.w1.iter().chain(self.b1.iter()).chain(self.w2.iter()).chain(self.b2.iter()).enumerate() {
             if !v.is_finite() {
-                return Err(MlpError::NonFinite { index: i });
+                return Err(KernelMlpError::NonFinite { index: i });
             }
         }
         Ok(())
     }
     /// Deterministic init from a xorshift PRNG seeded by config.seed.
     /// Values in [-0.05, 0.05]. This is init, not trained weights.
-    pub fn random(config: &MlpConfig) -> Self {
+    pub fn random(config: &KernelMlpConfig) -> Self {
         let mut rng = XorShift(config.seed);
         let mut w1 = vec![0.0f32; config.input_dim * config.hidden_dim];
         for v in &mut w1 { *v = (rng.next_f32() - 0.5) * 0.1; }
@@ -186,7 +186,7 @@ impl MlpWeights {
         let b2 = vec![0.0f32; config.output_dim];
         Self { w1, b1, w2, b2 }
     }
-    pub fn zeros(config: &MlpConfig) -> Self {
+    pub fn zeros(config: &KernelMlpConfig) -> Self {
         Self {
             w1: vec![0.0f32; config.input_dim * config.hidden_dim],
             b1: vec![0.0f32; config.hidden_dim],
@@ -227,43 +227,43 @@ impl TrainingHistory {
     }
 }
 
-/// One MLP: config + weights. Forward is on the GPU via Kernels::dense.
+/// One KernelMlp: config + weights. Forward is on the GPU via Kernels::dense.
 /// Training is SGD with cross-entropy: forward on GPU, backward + update
 /// on CPU for v1, from exact backprop for this architecture.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Mlp {
-    config: MlpConfig,
-    weights: MlpWeights,
+pub struct KernelMlp {
+    config: KernelMlpConfig,
+    weights: KernelMlpWeights,
 }
 
-impl Mlp {
-    pub fn new(config: MlpConfig) -> Self {
-        let weights = MlpWeights::random(&config);
+impl KernelMlp {
+    pub fn new(config: KernelMlpConfig) -> Self {
+        let weights = KernelMlpWeights::random(&config);
         Self { config, weights }
     }
-    pub fn with_weights(config: MlpConfig, weights: MlpWeights) -> Result<Self, MlpError> {
+    pub fn with_weights(config: KernelMlpConfig, weights: KernelMlpWeights) -> Result<Self, KernelMlpError> {
         weights.validate(&config)?;
         Ok(Self { config, weights })
     }
-    pub fn config(&self) -> &MlpConfig { &self.config }
-    pub fn weights(&self) -> &MlpWeights { &self.weights }
-    pub fn set_weights(&mut self, weights: MlpWeights) -> Result<(), MlpError> {
+    pub fn config(&self) -> &KernelMlpConfig { &self.config }
+    pub fn weights(&self) -> &KernelMlpWeights { &self.weights }
+    pub fn set_weights(&mut self, weights: KernelMlpWeights) -> Result<(), KernelMlpError> {
         weights.validate(&self.config)?;
         self.weights = weights;
         Ok(())
     }
-    pub fn set_learning_rate(&mut self, lr: f32) -> Result<(), MlpError> {
+    pub fn set_learning_rate(&mut self, lr: f32) -> Result<(), KernelMlpError> {
         self.config = self.config.with_learning_rate(lr)?;
         Ok(())
     }
 
-    async fn forward_hidden(&self, ctx: &GpuContext, kernels: &Kernels, input: &[f32]) -> Result<(Vec<f32>, Vec<f32>), MlpError> {
+    async fn forward_hidden(&self, ctx: &GpuContext, kernels: &Kernels, input: &[f32]) -> Result<(Vec<f32>, Vec<f32>), KernelMlpError> {
         if input.len() != self.config.input_dim {
-            return Err(MlpError::InvalidInput { expected: self.config.input_dim, got: input.len() });
+            return Err(KernelMlpError::InvalidInput { expected: self.config.input_dim, got: input.len() });
         }
         for (i, v) in input.iter().enumerate() {
             if !v.is_finite() {
-                return Err(MlpError::NonFinite { index: i });
+                return Err(KernelMlpError::NonFinite { index: i });
             }
         }
         let x_buf = GpuBuf::<f32>::from_slice(ctx, input, wgpu::BufferUsages::STORAGE);
@@ -279,13 +279,13 @@ impl Mlp {
     }
 
     /// Forward pass. Returns logits (output_dim). No argmax here.
-    pub async fn forward(&self, ctx: &GpuContext, kernels: &Kernels, input: &[f32]) -> Result<Vec<f32>, MlpError> {
+    pub async fn forward(&self, ctx: &GpuContext, kernels: &Kernels, input: &[f32]) -> Result<Vec<f32>, KernelMlpError> {
         let (_, logits) = self.forward_hidden(ctx, kernels, input).await?;
         Ok(logits)
     }
 
     /// Predict: argmax of forward.
-    pub async fn predict(&self, ctx: &GpuContext, kernels: &Kernels, input: &[f32]) -> Result<u32, MlpError> {
+    pub async fn predict(&self, ctx: &GpuContext, kernels: &Kernels, input: &[f32]) -> Result<u32, KernelMlpError> {
         let logits = self.forward(ctx, kernels, input).await?;
         let mut best = 0usize;
         for (i, v) in logits.iter().enumerate() {
@@ -295,26 +295,26 @@ impl Mlp {
     }
 
     /// Accuracy on a dataset: fraction correct.
-    pub async fn accuracy(&self, ctx: &GpuContext, kernels: &Kernels, dataset: &Dataset) -> Result<f32, MlpError> {
+    pub async fn accuracy(&self, ctx: &GpuContext, kernels: &Kernels, dataset: &Dataset) -> Result<f32, KernelMlpError> {
         self.check_dataset(dataset)?;
         let mut correct = 0usize;
         for i in 0..dataset.n_samples() {
-            let (x, y) = dataset.sample(i).ok_or(MlpError::InvalidDataset("sample out of range".into()))?;
+            let (x, y) = dataset.sample(i).ok_or(KernelMlpError::InvalidDataset("sample out of range".into()))?;
             let pred = self.predict(ctx, kernels, x).await?;
             if pred == y { correct += 1; }
         }
         Ok(correct as f32 / dataset.n_samples() as f32)
     }
 
-    fn check_dataset(&self, dataset: &Dataset) -> Result<(), MlpError> {
+    fn check_dataset(&self, dataset: &Dataset) -> Result<(), KernelMlpError> {
         if dataset.input_dim() != self.config.input_dim {
-            return Err(MlpError::InvalidDataset(format!(
+            return Err(KernelMlpError::InvalidDataset(format!(
                 "dataset input_dim {} does not match model input_dim {}",
                 dataset.input_dim(), self.config.input_dim
             )));
         }
         if dataset.num_classes() != self.config.output_dim {
-            return Err(MlpError::InvalidDataset(format!(
+            return Err(KernelMlpError::InvalidDataset(format!(
                 "dataset num_classes {} does not match model output_dim {}",
                 dataset.num_classes(), self.config.output_dim
             )));
@@ -322,39 +322,47 @@ impl Mlp {
         Ok(())
     }
 
+    /// One epoch of per-sample SGD. Updates self.weights in place.
+    /// Returns mean cross-entropy for this epoch. This is the single
+    /// epoch implementation. `train` calls it once per epoch.
+    /// Event-driven: each forward awaits the GPU map event.
+    pub async fn train_one_epoch(&mut self, ctx: &GpuContext, kernels: &Kernels, dataset: &Dataset) -> Result<f32, KernelMlpError> {
+        self.check_dataset(dataset)?;
+        let lr = self.config.learning_rate;
+        let mut total = 0.0f32;
+        for idx in 0..dataset.n_samples() {
+            let (x, label) = dataset.sample(idx).ok_or(KernelMlpError::InvalidDataset("sample out of range".into()))?;
+            let (hidden, logits) = self.forward_hidden(ctx, kernels, x).await?;
+            let probs = softmax(&logits);
+            total += cross_entropy(&probs, label as usize);
+            let grads = gradients(&hidden, x, &probs, label as usize, &self.weights.w2, &self.config);
+            for i in 0..self.weights.w2.len() {
+                self.weights.w2[i] -= lr * grads.grad_w2[i];
+            }
+            for j in 0..self.weights.b2.len() {
+                self.weights.b2[j] -= lr * grads.grad_b2[j];
+            }
+            for i in 0..self.weights.w1.len() {
+                self.weights.w1[i] -= lr * grads.grad_w1[i];
+            }
+            for j in 0..self.weights.b1.len() {
+                self.weights.b1[j] -= lr * grads.grad_b1[j];
+            }
+        }
+        Ok(total / dataset.n_samples() as f32)
+    }
+
     /// Train with per-sample SGD. Updates self.weights in place.
     /// Returns per-epoch mean cross-entropy. Event-driven: each forward
     /// awaits the GPU map event, no polling, no timeout.
-    pub async fn train(&mut self, ctx: &GpuContext, kernels: &Kernels, dataset: &Dataset, epochs: usize) -> Result<TrainingHistory, MlpError> {
+    pub async fn train(&mut self, ctx: &GpuContext, kernels: &Kernels, dataset: &Dataset, epochs: usize) -> Result<TrainingHistory, KernelMlpError> {
         if epochs == 0 || epochs > 1000 {
-            return Err(MlpError::InvalidEpochs { got: epochs });
+            return Err(KernelMlpError::InvalidEpochs { got: epochs });
         }
         self.check_dataset(dataset)?;
-        let lr = self.config.learning_rate;
         let mut losses = Vec::with_capacity(epochs);
         for _ in 0..epochs {
-            let mut total = 0.0f32;
-            for idx in 0..dataset.n_samples() {
-                let (x, label) = dataset.sample(idx).ok_or(MlpError::InvalidDataset("sample out of range".into()))?;
-                let (hidden, logits) = self.forward_hidden(ctx, kernels, x).await?;
-                let probs = softmax(&logits);
-                total += cross_entropy(&probs, label as usize);
-                let grads = gradients(&hidden, x, &probs, label as usize, &self.weights.w2, &self.config);
-                // SGD update, all grads from pre-update weights.
-                for i in 0..self.weights.w2.len() {
-                    self.weights.w2[i] -= lr * grads.grad_w2[i];
-                }
-                for j in 0..self.weights.b2.len() {
-                    self.weights.b2[j] -= lr * grads.grad_b2[j];
-                }
-                for i in 0..self.weights.w1.len() {
-                    self.weights.w1[i] -= lr * grads.grad_w1[i];
-                }
-                for j in 0..self.weights.b1.len() {
-                    self.weights.b1[j] -= lr * grads.grad_b1[j];
-                }
-            }
-            losses.push(total / dataset.n_samples() as f32);
+            losses.push(self.train_one_epoch(ctx, kernels, dataset).await?);
         }
         Ok(TrainingHistory { losses })
     }
@@ -380,7 +388,7 @@ fn cross_entropy(probs: &[f32], label: usize) -> f32 {
     -(probs[label].max(1e-9).ln())
 }
 
-fn gradients(hidden: &[f32], input: &[f32], probs: &[f32], label: usize, w2: &[f32], config: &MlpConfig) -> Grads {
+fn gradients(hidden: &[f32], input: &[f32], probs: &[f32], label: usize, w2: &[f32], config: &KernelMlpConfig) -> Grads {
     // grad_logits = softmax - one_hot
     let mut grad_logits = probs.to_vec();
     grad_logits[label] -= 1.0;

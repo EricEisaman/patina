@@ -1,0 +1,13 @@
+use patina_compute::{Column, Kernels};
+use patina_core::GpuContext;
+
+fn main() {
+    pollster::block_on(async {
+        let ctx = GpuContext::new(None).await;
+        let kernels = Kernels::new(&ctx);
+        let col = Column::from_vec(&ctx, &[1.0, 2.0, 3.0, 4.0]);
+        let s = col.sum(&ctx, &kernels).await;
+        println!("gpu sum = {s} (expect 10)");
+        // Native is a compute harness: it runs a GPU sum and exits. No window yet.
+    });
+}

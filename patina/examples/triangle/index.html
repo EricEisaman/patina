@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en" data-theme="dark"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>patina — 3D Scene</title>
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body><div class="wrap">
+<header class="site">
+<a class="brand" href="../"><span class="brand-dot"></span><span class="brand-mark">patina</span><span class="brand-sub">01 / gfx3d</span></a>
+<nav class="site-nav"><a href="../">Hub</a><a href="./" aria-current="page">3D</a><a href="../kmeans/">K-means</a><a href="../mlp/">MLP</a><button class="theme-btn" id="theme-toggle" type="button">Light mode</button></nav>
+</header>
+<main>
+<section class="hero">
+<p class="eyebrow">01 — gfx3d / Renderer::render + render_scene</p>
+<h1>3D Scene<br><span class="outline">on one</span> <span class="accent">context.</span></h1>
+<p class="lede">Mesh, instances, orbit camera, color, spin, background. Drag the canvas to orbit, scroll to zoom. JS only passes UI values, Rust builds instances and draws.</p>
+<div class="meta-row"><span class="pill live"><span id="fps">— fps</span></span><span class="pill"><strong id="stats">Cube · 9 instances · Grid</strong></span></div>
+</section>
+<section class="stage" aria-label="3D canvas">
+<span class="stage-tag">WebGPU · patina-gfx3d</span>
+<canvas id="canvas" width="960" height="540"></canvas>
+<span class="stage-hint">Drag to orbit · Scroll to zoom</span>
+</section>
+<section class="panel"><h2>Scene controls</h2><p>Every slider calls the same <code>render_scene</code> API on the next frame. No JS rendering.</p>
+<div class="panel-grid">
+<div>
+<div class="field"><label for="mesh">Mesh</label><select id="mesh"><option value="0">Triangle — 3 verts, 1 tri</option><option value="1">Quad — 4 verts, 2 tris</option><option value="2" selected>Cube — 24 verts, 12 tris</option></select></div>
+<div class="field"><label for="count">Instances <output id="count-val">9</output></label><input id="count" type="range" min="1" max="64" value="9"></div>
+<div class="field"><label for="layout">Layout</label><select id="layout"><option value="0">Single</option><option value="1" selected>Grid</option><option value="2">Ring</option></select></div>
+<div class="field"><label for="color">Color</label><input id="color" type="color" value="#41a6f2"></div>
+</div>
+<div>
+<div class="field"><label for="speed">Spin speed <output id="speed-val">1.0x</output></label><input id="speed" type="range" min="0" max="3" step="0.1" value="1"></div>
+<div class="field"><label for="azimuth">Camera — azimuth <output id="az-val">0.50</output></label><input id="azimuth" type="range" min="-3.14" max="3.14" step="0.01" value="0.5"></div>
+<div class="field"><label for="elevation">Elevation <output id="el-val">0.40</output></label><input id="elevation" type="range" min="-1.4" max="1.4" step="0.01" value="0.4"></div>
+<div class="field"><label for="distance">Distance <output id="dist-val">5.0</output></label><input id="distance" type="range" min="2" max="10" step="0.1" value="5"></div>
+<div class="field"><label for="bg">Background</label><input id="bg" type="color" value="#0b0e14"></div>
+</div>
+</div>
+<div class="row" style="margin-top:8px"><button class="btn btn-primary" id="pause" type="button">Pause</button><button class="btn" id="reset-cam" type="button">Reset camera</button></div>
+</section>
+<section class="panel"><h2>Presets</h2><p>One click, same API, different scene.</p>
+<div class="row"><button class="btn" type="button" data-preset="single-cube">Single cube</button><button class="btn" type="button" data-preset="grid">Cube grid (25)</button><button class="btn" type="button" data-preset="ring">Ring (16)</button><button class="btn" type="button" data-preset="tri">Spinning triangle</button></div>
+<p class="hint" style="margin-top:14px">Meshes: <code>Mesh::triangle()</code>, <code>Mesh::quad()</code>, <code>Mesh::cube()</code>. Instances: <code>Instance::with_model(model, color)</code>. Camera: <code>Camera::orbit(target, azimuth, elevation, distance, aspect)</code>.</p>
+</section>
+<pre class="log" id="log"></pre>
+</main>
+<footer><span>patina — 01 / gfx3d</span><a href="../">Back to hub</a></footer>
+</div>
+<script type="module">
+import init, { init as patina_init, render_scene } from "../pkg/patina_web.js";
+const $ = (id) => document.getElementById(id);
+const logEl = $("log"); const log = (s) => { logEl.textContent += s + "\n"; };
+$("theme-toggle").addEventListener("click", () => { const cur = document.documentElement.getAttribute("data-theme"); const next = cur === "dark" ? "light" : "dark"; document.documentElement.setAttribute("data-theme", next); $("theme-toggle").textContent = next === "dark" ? "Light mode" : "Dark mode"; });
+let running = true, frames = 0, lastFps = performance.now(), start = performance.now(), dragging = false, lastX = 0, lastY = 0;
+const canvas = $("canvas");
+function hexToRgb(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
+function syncLabels() {
+  $("count-val").textContent = $("count").value;
+  $("speed-val").textContent = Number($("speed").value).toFixed(1) + "x";
+  $("az-val").textContent = Number($("azimuth").value).toFixed(2);
+  $("el-val").textContent = Number($("elevation").value).toFixed(2);
+  $("dist-val").textContent = Number($("distance").value).toFixed(1);
+  const meshNames = ["Triangle", "Quad", "Cube"]; const layoutNames = ["Single", "Grid", "Ring"];
+  $("stats").textContent = `${meshNames[Number($("mesh").value)]} · ${$("count").value} instance(s) · ${layoutNames[Number($("layout").value)]}`;
+}
+["mesh", "count", "layout", "color", "speed", "azimuth", "elevation", "distance", "bg"].forEach((id) => $(id).addEventListener("input", syncLabels));
+$("pause").addEventListener("click", () => { running = !running; $("pause").textContent = running ? "Pause" : "Resume"; if (running) { start = performance.now() - ((performance.now() - start) % 100000); requestAnimationFrame(frame); } });
+$("reset-cam").addEventListener("click", () => { $("azimuth").value = 0.5; $("elevation").value = 0.4; $("distance").value = 5; syncLabels(); });
+document.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
+  const p = b.dataset.preset;
+  if (p === "single-cube") { $("mesh").value = 2; $("count").value = 1; $("layout").value = 0; }
+  if (p === "grid") { $("mesh").value = 2; $("count").value = 25; $("layout").value = 1; }
+  if (p === "ring") { $("mesh").value = 2; $("count").value = 16; $("layout").value = 2; }
+  if (p === "tri") { $("mesh").value = 0; $("count").value = 1; $("layout").value = 0; }
+  syncLabels();
+}));
+canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", (e) => {
+  if (!dragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY; lastX = e.clientX; lastY = e.clientY;
+  $("azimuth").value = Math.max(-3.14, Math.min(3.14, Number($("azimuth").value) + dx * 0.01));
+  $("elevation").value = Math.max(-1.4, Math.min(1.4, Number($("elevation").value) + dy * 0.01));
+  syncLabels();
+});
+canvas.addEventListener("pointerup", () => { dragging = false; });
+canvas.addEventListener("wheel", (e) => { e.preventDefault(); $("distance").value = Math.max(2, Math.min(10, Number($("distance").value) + Math.sign(e.deltaY) * 0.3)); syncLabels(); }, { passive: false });
+syncLabels();
+try {
+  await init(); await patina_init("canvas");
+  log("patina-web loaded. Surface configured. Drawing with Renderer::render via render_scene.");
+  function frame(now) {
+    if (!running) return;
+    const t = ((now - start) / 1000) * Number($("speed").value);
+    const [r, g, b] = hexToRgb($("color").value); const [cr, cg, cb] = hexToRgb($("bg").value);
+    try { render_scene(Number($("mesh").value), Number($("azimuth").value), Number($("elevation").value), Number($("distance").value), t, r, g, b, Number($("count").value), Number($("layout").value), cr, cg, cb); }
+    catch (e) { log("render error: " + e); console.error(e); running = false; return; }
+    frames++;
+    if (now - lastFps >= 1000) { $("fps").textContent = frames + " fps"; frames = 0; lastFps = now; }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+} catch (e) { log("Error: " + e); console.error(e); }
+</script>
+</body></html>
