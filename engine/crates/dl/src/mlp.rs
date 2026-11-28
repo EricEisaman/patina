@@ -229,6 +229,16 @@ impl<B: Backend> BurnMlp<B> {
         Ok(best as u32)
     }
 
+    /// Accuracy on a batch: fraction of `predict_batch` matching `labels`.
+    /// `inputs` is `batch * input_dim` row-major, `labels` is `batch`.
+    pub fn accuracy(&self, device: &B::Device, inputs: &[f32], labels: &[u32], batch: usize) -> Result<f32, BurnInferenceError> {
+        if labels.len() != batch {
+            return Err(BurnInferenceError::InvalidInput { expected: batch, got: labels.len() });
+        }
+        let preds = self.predict_batch(device, inputs, batch)?;
+        let correct = preds.iter().zip(labels.iter()).filter(|(p, y)| p == y).count();
+        Ok(correct as f32 / batch as f32)
+    }
     /// Predict on a batch. Returns one class per input row.
     pub fn predict_batch(&self, device: &B::Device, inputs: &[f32], batch: usize) -> Result<Vec<u32>, BurnInferenceError> {
         let logits = self.infer_batch(device, inputs, batch)?;

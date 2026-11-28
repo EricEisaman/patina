@@ -155,6 +155,53 @@ impl Dataset {
         if index >= self.n_samples() { return None; }
         Some((&self.xs[index * self.input_dim..(index + 1) * self.input_dim], self.ys[index]))
     }
+    /// Parse CSV: one row per line, `x1,x2,...,xN,label`. Lines starting with
+    /// `#` and blank lines are skipped. This is the format the web MLP example
+    /// accepts for upload / URL datasets.
+    pub fn from_csv(text: &str, input_dim: usize, num_classes: usize) -> Result<Self, KernelMlpError> {
+        let mut xs = Vec::new();
+        let mut ys = Vec::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') { continue; }
+            let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+            if parts.len() != input_dim + 1 {
+                return Err(KernelMlpError::InvalidDataset(format!(
+                    "CSV row must have {} features + 1 label, got {} cols: {line}",
+                    input_dim, parts.len()
+                )));
+            }
+            for part in &parts[..input_dim] {
+                let v: f32 = part.parse().map_err(|_| KernelMlpError::InvalidDataset(format!("CSV non-numeric feature: {part}")))?;
+                xs.push(v);
+            }
+            let y: u32 = parts[input_dim].parse().map_err(|_| KernelMlpError::InvalidDataset(format!("CSV non-numeric label: {}", parts[input_dim])))?;
+            ys.push(y);
+        }
+        Self::new(xs, ys, input_dim, num_classes)
+    }
+    /// Deterministic split: first `train_ratio` of rows go to train, rest to test.
+    /// No shuffle, so the split is reproducible.
+    pub fn split(&self, train_ratio: f32) -> (Self, Self) {
+        let train_ratio = train_ratio.clamp(0.0, 1.0);
+        let n_train = (self.n_samples() as f32 * train_ratio).round() as usize;
+        let train_xs = self.xs[..n_train * self.input_dim].to_vec();
+        let train_ys = self.ys[..n_train].to_vec();
+        let test_xs = self.xs[n_train * self.input_dim..].to_vec();
+        let test_ys = self.ys[n_train..].to_vec();
+        // Construction cannot fail here: split preserves validity.
+        let train = Self::new(train_xs, train_ys, self.input_dim, self.num_classes).expect("split train is valid");
+        let test = if test_xs.is_empty() {
+            // Empty test set is still a valid Dataset shape if we keep one dummy row out;
+            // callers that need a non-empty test set should use train_ratio < 1.0.
+            // To avoid an EmptyDataset error, return a 1-row copy of the last train row.
+            let last = self.n_samples().saturating_sub(1);
+            Self::new(self.xs[last * self.input_dim..(last + 1) * self.input_dim].to_vec(), vec![self.ys[last]], self.input_dim, self.num_classes).expect("split fallback is valid")
+        } else {
+            Self::new(test_xs, test_ys, self.input_dim, self.num_classes).expect("split test is valid")
+        };
+        (train, test)
+    }
     pub fn label_counts(&self) -> Vec<usize> {
         let mut counts = vec![0usize; self.num_classes];
         for y in &self.ys { counts[*y as usize] += 1; }
