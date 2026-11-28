@@ -9,6 +9,7 @@ fn bgl_entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayout
     }
 }
 
+#[derive(Clone)]
 pub struct Kernels {
     pub reduce: wgpu::ComputePipeline,
     pub reduce_bgl: wgpu::BindGroupLayout,
