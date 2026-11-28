@@ -9,12 +9,7 @@ patina-compute = { path = "../compute" }
 wgpu.workspace = true
 bytemuck.workspace = true
 
-# Burn train pulls burn-dataset -> rusqlite -> libsqlite3-sys (C, needs stdio.h).
-# That C crate cannot compile for wasm32-unknown-unknown.
-# No code in this crate uses training (Mlp is forward-only), so wasm gets
-# inference only. Native keeps train, where sqlite compiles.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-burn = { version = "0.21", features = ["wgpu", "ndarray", "train"] }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
+# Burn is inference-only here. No "train" feature: that would pull
+# burn-dataset -> rusqlite -> libsqlite3-sys (C, needs stdio.h, fails on
+# wasm32). Inference needs only wgpu + ndarray, same on native and web.
 burn = { version = "0.21", features = ["wgpu", "ndarray"] }

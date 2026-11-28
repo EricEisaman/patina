@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>patina - MLP: training and inference</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top"><h1>MLP / dl</h1><button id="theme-toggle" type="button" aria-pressed="false">Dark mode</button></header>
+<p><a href="../">Back to examples</a></p>
+<p>MLP: 784 -&gt; 128 (ReLU) -&gt; 10 logits. Web uses the WebGPU-kernel MLP on the single <code>GpuContext</code>, not Burn. Burn stays native, inference-only in v1. Training is real SGD: forward on WebGPU, backward + SGD update on CPU, cross-entropy loss.</p>
+
+<section aria-labelledby="format-h">
+<h2 id="format-h">Dataset format</h2>
+<p><strong>CSV</strong>: one sample per line, 785 columns, no header required. First 784 columns are features (f32), last column is label (0..9). A header row is allowed; if the first row contains non-numeric text, it is skipped. Quoted fields, CRLF, and blank lines are handled. Example line:</p>
+<pre>0.0,0.1,&#8230;,0.0,3</pre>
+<p><strong>JSON</strong>: either <code>{"xs": [&#8230;784*n&#8230;], "ys": [&#8230;]}</code>, or an array of <code>[&#8230;784 features&#8230;, label]</code> rows, or an array of <code>{"x": [&#8230;], "y": label}</code> objects.</p>
+<p class="hint">Remote URLs must serve CORS headers (<code>Access-Control-Allow-Origin</code>). If the server does not send CORS headers, the browser blocks the fetch and the error is shown below. No proxy is used, no data is sent to a server. File uploads never leave the browser.</p>
+<p class="hint">Limits for the browser demo: up to 1000 samples, 1..200 epochs, lr in (0, 1). Training does one GPU forward per sample per epoch, so 200 samples x 20 epochs is a reasonable demo size.</p>
+</section>
+
+<section aria-labelledby="data-h">
+<h2 id="data-h">1. Load a dataset</h2>
+<label for="file">Upload a file (.csv or .json)</label>
+<input type="file" id="file" accept=".csv,.json,text/csv,application/json">
+<label for="url">Or load from a remote URL</label>
+<input type="url" id="url" placeholder="https://example.com/dataset.csv">
+<div><button id="load-url">Load from URL</button><button id="sample-csv">Download sample CSV</button></div>
+<pre id="dataset-log" aria-live="polite">No dataset loaded. Train on synthetic below, or load a file / URL.</pre>
+</section>
+
+<section aria-labelledby="train-h">
+<h2 id="train-h">2. Train</h2>
+<label for="epochs">Epochs</label>
+<input type="number" id="epochs" value="20" min="1" max="200">
+<label for="lr">Learning rate</label>
+<input type="number" id="lr" value="0.1" min="0.001" max="0.99" step="0.01">
+<div><button id="train">Train on loaded dataset</button><button id="train-synth">Train on synthetic (20 samples)</button></div>
+<pre id="train-log" aria-live="polite"></pre>
+</section>
+
+<section aria-labelledby="infer-h">
+<h2 id="infer-h">3. Inference with trained weights</h2>
+<p>Uses the trained weights from step 2, not the init weights.</p>
+<div><button id="run">Run inference on first loaded sample</button><button id="run-synth">Run inference on synthetic class-3 sample</button></div>
+<pre id="infer-log" aria-live="polite"></pre>
+</section>
+
+<pre id="log" aria-live="polite"></pre>
+<script type="module">
+import init, { MlpModel } from "../pkg/patina_web.js";
+
+const themeBtn = document.getElementById("theme-toggle");
+if (themeBtn) {
+  themeBtn.addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme");
+    const next = cur === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    themeBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
+    themeBtn.textContent = next === "dark" ? "Light mode" : "Dark mode";
+  });
+}
+
+const $ = (id) => document.getElementById(id);
+const log = (s, el = "log") => { $(el).textContent += s + "\n"; };
+const setLog = (s, el) => { $(el).textContent = s + "\n"; };
+
+await init();
+log("Loaded patina-web. Ready.");
+
+let dataset = null; // {xs: Float32Array, ys: Uint32Array, n: number, source: string}
+let model = null; // MlpModel, owns weights. Null until first Train creates it.
+let is_trained = false;
+const N_FEATURES = 784;
+
+// ---------- Parsing: pure functions, no DOM, no GPU ----------
+function parseCsv(text) {
+  // Robust CSV: handles quotes, CRLF, blank lines. No external dep.
+  const rows = [];
+  let row = [], field = "", inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; } else { inQuotes = false; }
+      } else { field += ch; }
+    } else if (ch === '"') { inQuotes = true; }
+    else if (ch === ",") { row.push(field); field = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(field); field = "";
+      if (row.length > 1 || row[0].trim() !== "") rows.push(row);
+      row = [];
+    } else { field += ch; }
+  }
+  if (field !== "" || row.length > 0) { row.push(field); rows.push(row); }
+  if (rows.length === 0) throw new Error("CSV is empty.");
+  // Header detection: first row has any non-numeric, non-empty cell.
+  let start = 0;
+  const first = rows[0];
+  const isHeader = first.some((c) => c.trim() !== "" && Number.isNaN(Number(c)));
+  if (isHeader) start = 1;
+  if (rows.length - start === 0) throw new Error("CSV has only a header, no data rows.");
+  const xs = [], ys = [];
+  for (let r = start; r < rows.length; r++) {
+    const cells = rows[r].map((c) => c.trim()).filter((c) => c !== "");
+    if (cells.length === 0) continue;
+    if (cells.length !== N_FEATURES + 1) throw new Error(`Row ${r + 1}: expected ${N_FEATURES + 1} columns, got ${cells.length}.`);
+    for (let j = 0; j < N_FEATURES; j++) {
+      const v = Number(cells[j]);
+      if (!Number.isFinite(v)) throw new Error(`Row ${r + 1}, col ${j + 1}: not a finite number: ${cells[j]}`);
+      xs.push(v);
+    }
+    const y = Number(cells[N_FEATURES]);
+    if (!Number.isInteger(y) || y < 0 || y > 9) throw new Error(`Row ${r + 1}: label must be integer 0..9, got ${cells[N_FEATURES]}`);
+    ys.push(y);
+  }
+  return { xs: new Float32Array(xs), ys: new Uint32Array(ys), n: ys.length };
+}
+
+function parseJson(text) {
+  let obj;
+  try { obj = JSON.parse(text); } catch (e) { throw new Error("Invalid JSON: " + e.message); }
+  if (obj && Array.isArray(obj.xs) && Array.isArray(obj.ys)) {
+    if (obj.xs.length !== obj.ys.length * N_FEATURES) throw new Error(`JSON: xs.length must equal ys.length * ${N_FEATURES}.`);
+    const xs = new Float32Array(obj.xs);
+    const ys = new Uint32Array(obj.ys);
+    for (const v of xs) if (!Number.isFinite(v)) throw new Error("JSON: xs contains a non-finite number.");
+    for (const y of ys) if (!Number.isInteger(y) || y < 0 || y > 9) throw new Error("JSON: ys must be integers 0..9.");
+    return { xs, ys, n: ys.length };
+  }
+  if (Array.isArray(obj)) {
+    if (obj.length === 0) throw new Error("JSON array is empty.");
+    const xs = [], ys = [];
+    for (let i = 0; i < obj.length; i++) {
+      const row = obj[i];
+      if (Array.isArray(row)) {
+        if (row.length !== N_FEATURES + 1) throw new Error(`JSON row ${i + 1}: expected ${N_FEATURES + 1} values.`);
+        for (let j = 0; j < N_FEATURES; j++) {
+          if (typeof row[j] !== "number" || !Number.isFinite(row[j])) throw new Error(`JSON row ${i + 1}, col ${j + 1}: not a finite number.`);
+          xs.push(row[j]);
+        }
+        if (!Number.isInteger(row[N_FEATURES]) || row[N_FEATURES] < 0 || row[N_FEATURES] > 9) throw new Error(`JSON row ${i + 1}: label must be 0..9.`);
+        ys.push(row[N_FEATURES]);
+      } else if (row && Array.isArray(row.x) && typeof row.y === "number") {
+        if (row.x.length !== N_FEATURES) throw new Error(`JSON row ${i + 1}: x must have ${N_FEATURES} features.`);
+        for (const v of row.x) { if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`JSON row ${i + 1}: x contains a non-finite number.`); xs.push(v); }
+        if (!Number.isInteger(row.y) || row.y < 0 || row.y > 9) throw new Error(`JSON row ${i + 1}: y must be 0..9.`);
+        ys.push(row.y);
+      } else { throw new Error(`JSON row ${i + 1}: expected [784 features, label] or {x, y}.`); }
+    }
+    return { xs: new Float32Array(xs), ys: new Uint32Array(ys), n: ys.length };
+  }
+  throw new Error("JSON must be {xs, ys} or an array of rows.");
+}
+
+function parseDataset(text, name) {
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) return parseJson(text);
+  return parseCsv(text);
+}
+
+function describeDataset(ds, source) {
+  const counts = new Array(10).fill(0);
+  for (const y of ds.ys) counts[y]++;
+  return `Loaded ${ds.n} samples from ${source}.\nLabels: ${counts.map((c, i) => `${i}:${c}`).join(" ")}`;
+}
+
+function setDataset(ds, source) {
+  if (ds.n > 1000) {
+    const kept = 1000;
+    log(`Dataset has ${ds.n} samples; using first ${kept} for the browser demo.`, "dataset-log");
+    dataset = { xs: ds.xs.slice(0, kept * N_FEATURES), ys: ds.ys.slice(0, kept), n: kept, source };
+  } else {
+    dataset = { ...ds, source };
+  }
+  setLog(describeDataset(dataset, source), "dataset-log");
+  is_trained = false;
+}
+
+// ---------- Loading: file (FileReader) and URL (fetch), event-driven ----------
+$("file").addEventListener("change", (ev) => {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  if (file.size > 50 * 1024 * 1024) { setLog("File too large: max 50 MB.", "dataset-log"); return; }
+  setLog(`Reading ${file.name} (${file.size} bytes)...`, "dataset-log");
+  const reader = new FileReader();
+  reader.onload = () => {
+    try { setDataset(parseDataset(String(reader.result), file.name), `file ${file.name}`); }
+    catch (e) { setLog("Error: " + e.message, "dataset-log"); console.error(e); }
+  };
+  reader.onerror = () => setLog("Error reading file.", "dataset-log");
+  reader.readAsText(file);
+});
+
+$("load-url").addEventListener("click", async () => {
+  const url = $("url").value.trim();
+  if (!url) { setLog("Enter a URL first.", "dataset-log"); return; }
+  try { new URL(url); } catch { setLog("Invalid URL.", "dataset-log"); return; }
+  setLog(`Fetching ${url} ...`, "dataset-log");
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+    const text = await res.text();
+    setDataset(parseDataset(text, `URL ${url}`), `URL ${url}`);
+  } catch (e) {
+    // fetch throws TypeError on CORS / network failure. Surface it honestly.
+    setLog("Error loading URL: " + e.message + " (If this is a CORS error, the server must send Access-Control-Allow-Origin.)", "dataset-log");
+    console.error(e);
+  }
+});
+
+$("sample-csv").addEventListener("click", () => {
+  // Generates a small valid CSV from the same synthetic pattern as training,
+  // so the upload path can be tested without an external file. Not MNIST.
+  let out = "f0,f1,...,f783,label\n";
+  for (let s = 0; s < 20; s++) {
+    const c = Math.floor(s / 2);
+    const row = new Array(N_FEATURES).fill(0);
+    for (let k = 0; k < 20; k++) row[c * 70 + k] = 1;
+    for (let i = 0; i < N_FEATURES; i++) row[i] += (((s * 37 + i * 11) % 100) / 100) * 0.1;
+    out += row.join(",") + "," + c + "\n";
+  }
+  const blob = new Blob([out], { type: "text/csv" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "patina-sample.csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+// ---------- Training: model owns weights, no flat [losses, w1, b1, w2, b2] ----------
+function readHyper() {
+  const epochs = Number($("epochs").value);
+  const lr = Number($("lr").value);
+  if (!Number.isInteger(epochs) || epochs < 1 || epochs > 200) throw new Error("Epochs must be 1..200.");
+  if (!Number.isFinite(lr) || lr <= 0 || lr >= 1) throw new Error("LR must be in (0, 1).");
+  return { epochs, lr };
+}
+function freshModel(lr) {
+  // Fresh init each Train, so runs are reproducible and do not fine-tune
+  // on top of a previous run. Seed is fixed inside MlpConfig.
+  model = new MlpModel(N_FEATURES, 128, 10, lr);
+  is_trained = false;
+  return model;
+}
+function logLosses(losses) {
+  log(`losses = [${losses.map((v) => v.toFixed(4)).join(", ")}]`, "train-log");
+  log(`first=${losses[0].toFixed(4)}, last=${losses[losses.length - 1].toFixed(4)}, improved=${losses[losses.length - 1] < losses[0]}`, "train-log");
+}
+
+$("train").addEventListener("click", async () => {
+  if (!dataset) { setLog("Load a dataset first (file or URL).", "train-log"); return; }
+  try {
+    const { epochs, lr } = readHyper();
+    freshModel(lr);
+    setLog(`Training on ${dataset.n} samples from ${dataset.source}, ${epochs} epochs, lr=${lr} ...`, "train-log");
+    const losses = await model.train(dataset.xs, dataset.ys, epochs);
+    is_trained = true;
+    logLosses(Array.from(losses));
+  } catch (e) { log("Error: " + e.message, "train-log"); console.error(e); }
+});
+
+$("train-synth").addEventListener("click", async () => {
+  try {
+    const { epochs, lr } = readHyper();
+    freshModel(lr);
+    setLog(`Training on synthetic 20 samples, ${epochs} epochs, lr=${lr} ...`, "train-log");
+    const losses = await model.train_synthetic(epochs);
+    is_trained = true;
+    logLosses(Array.from(losses));
+  } catch (e) { log("Error: " + e.message, "train-log"); console.error(e); }
+});
+
+// ---------- Inference: model.forward / model.predict, weights stay in the model ----------
+async function runInference(input, expected) {
+  if (!model || !is_trained) { setLog("Train first.", "infer-log"); return; }
+  const logits = await model.forward(input);
+  const predicted = await model.predict(input);
+  const arr = Array.from(logits);
+  log(`logits = [${arr.map((v) => v.toFixed(4)).join(", ")}]`, "infer-log");
+  log(`predicted=${predicted}` + (expected !== undefined ? `, expected=${expected}` : ""), "infer-log");
+}
+
+$("run").addEventListener("click", async () => {
+  try {
+    if (!dataset) { setLog("Load a dataset first.", "infer-log"); return; }
+    const input = dataset.xs.slice(0, N_FEATURES);
+    await runInference(input, dataset.ys[0]);
+  } catch (e) { log("Error: " + e.message, "infer-log"); console.error(e); }
+});
+
+$("run-synth").addEventListener("click", async () => {
+  try {
+    const input = new Float32Array(N_FEATURES);
+    for (let k = 0; k < 20; k++) input[3 * 70 + k] = 1;
+    await runInference(input, 3);
+  } catch (e) { log("Error: " + e.message, "infer-log"); console.error(e); }
+});
+</script>
+</body>
+</html>

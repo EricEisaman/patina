@@ -8,7 +8,7 @@
 <body>
 <header class="top"><h1>MLP / dl</h1><button id="theme-toggle" type="button" aria-pressed="false">Dark mode</button></header>
 <p><a href="../">Back to examples</a></p>
-<p>MLP: 784 -&gt; 128 (ReLU) -&gt; 10 logits. Web uses the WebGPU-kernel MLP on the single <code>GpuContext</code>, not Burn. Burn stays native, inference-only in v1. Training is real SGD: forward on WebGPU, backward + SGD update on CPU, cross-entropy loss.</p>
+<p><strong>KernelMlp</strong> (this page): 784 -&gt; 128 (ReLU) -&gt; 10 logits. Trainable WebGPU MLP on the single <code>GpuContext</code>. Training is real SGD: forward on WebGPU, backward + SGD update on CPU, cross-entropy loss.</p><p><strong>BurnMlp</strong> (<code>patina-dl</code>, native only): inference-only. <code>infer</code> / <code>predict</code> only, never <code>train</code>. Train on <code>KernelMlp</code>, then load the weights into <code>BurnMlp::from_kernel_mlp</code> for Burn inference. Web never uses Burn.</p>
 
 <section aria-labelledby="format-h">
 <h2 id="format-h">Dataset format</h2>
@@ -48,7 +48,7 @@
 
 <pre id="log" aria-live="polite"></pre>
 <script type="module">
-import init, { mlp_train, mlp_train_dataset, mlp_forward } from "../pkg/patina_web.js";
+import init, { KernelMlpModel } from "../pkg/patina_web.js";
 
 const themeBtn = document.getElementById("theme-toggle");
 if (themeBtn) {
@@ -69,7 +69,8 @@ await init();
 log("Loaded patina-web. Ready.");
 
 let dataset = null; // {xs: Float32Array, ys: Uint32Array, n: number, source: string}
-let trained = null; // {w1,b1,w2,b2}
+let model = null; // KernelMlpModel, owns weights. Null until first Train creates it.
+let is_trained = false;
 const N_FEATURES = 784;
 
 // ---------- Parsing: pure functions, no DOM, no GPU ----------
@@ -174,7 +175,7 @@ function setDataset(ds, source) {
     dataset = { ...ds, source };
   }
   setLog(describeDataset(dataset, source), "dataset-log");
-  trained = null;
+  is_trained = false;
 }
 
 // ---------- Loading: file (FileReader) and URL (fetch), event-driven ----------
@@ -228,16 +229,7 @@ $("sample-csv").addEventListener("click", () => {
   URL.revokeObjectURL(a.href);
 });
 
-// ---------- Training ----------
-function unpackTrained(flat, epochs) {
-  let off = epochs;
-  const w1 = flat.slice(off, off + N_FEATURES * 128); off += N_FEATURES * 128;
-  const b1 = flat.slice(off, off + 128); off += 128;
-  const w2 = flat.slice(off, off + 128 * 10); off += 128 * 10;
-  const b2 = flat.slice(off, off + 10);
-  return { w1, b1, w2, b2 };
-}
-
+// ---------- Training: model owns weights, no flat [losses, w1, b1, w2, b2] ----------
 function readHyper() {
   const epochs = Number($("epochs").value);
   const lr = Number($("lr").value);
@@ -245,41 +237,49 @@ function readHyper() {
   if (!Number.isFinite(lr) || lr <= 0 || lr >= 1) throw new Error("LR must be in (0, 1).");
   return { epochs, lr };
 }
+function freshModel(lr) {
+  // Fresh init each Train, so runs are reproducible and do not fine-tune
+  // on top of a previous run. Seed is fixed inside MlpConfig.
+  model = new KernelMlpModel(N_FEATURES, 128, 10, lr);
+  is_trained = false;
+  return model;
+}
+function logLosses(losses) {
+  log(`losses = [${losses.map((v) => v.toFixed(4)).join(", ")}]`, "train-log");
+  log(`first=${losses[0].toFixed(4)}, last=${losses[losses.length - 1].toFixed(4)}, improved=${losses[losses.length - 1] < losses[0]}`, "train-log");
+}
 
 $("train").addEventListener("click", async () => {
   if (!dataset) { setLog("Load a dataset first (file or URL).", "train-log"); return; }
   try {
     const { epochs, lr } = readHyper();
+    freshModel(lr);
     setLog(`Training on ${dataset.n} samples from ${dataset.source}, ${epochs} epochs, lr=${lr} ...`, "train-log");
-    const flat = await mlp_train_dataset(dataset.xs, dataset.ys, dataset.n, epochs, lr);
-    const losses = Array.from(flat.slice(0, epochs));
-    trained = unpackTrained(flat, epochs);
-    log(`losses = [${losses.map((v) => v.toFixed(4)).join(", ")}]`, "train-log");
-    log(`first=${losses[0].toFixed(4)}, last=${losses[losses.length - 1].toFixed(4)}`, "train-log");
+    const losses = await model.train(dataset.xs, dataset.ys, epochs);
+    is_trained = true;
+    logLosses(Array.from(losses));
   } catch (e) { log("Error: " + e.message, "train-log"); console.error(e); }
 });
 
 $("train-synth").addEventListener("click", async () => {
   try {
     const { epochs, lr } = readHyper();
+    freshModel(lr);
     setLog(`Training on synthetic 20 samples, ${epochs} epochs, lr=${lr} ...`, "train-log");
-    const flat = await mlp_train(epochs, lr);
-    const losses = Array.from(flat.slice(0, epochs));
-    trained = unpackTrained(flat, epochs);
-    log(`losses = [${losses.map((v) => v.toFixed(4)).join(", ")}]`, "train-log");
-    log(`first=${losses[0].toFixed(4)}, last=${losses[losses.length - 1].toFixed(4)}`, "train-log");
+    const losses = await model.train_synthetic(epochs);
+    is_trained = true;
+    logLosses(Array.from(losses));
   } catch (e) { log("Error: " + e.message, "train-log"); console.error(e); }
 });
 
-// ---------- Inference ----------
+// ---------- Inference: model.forward / model.predict, weights stay in the model ----------
 async function runInference(input, expected) {
-  if (!trained) { setLog("Train first.", "infer-log"); return; }
-  const logits = await mlp_forward(input, trained.w1, trained.b1, trained.w2, trained.b2);
+  if (!model || !is_trained) { setLog("Train first.", "infer-log"); return; }
+  const logits = await model.forward(input);
+  const predicted = await model.predict(input);
   const arr = Array.from(logits);
-  let best = 0;
-  for (let i = 1; i < arr.length; i++) if (arr[i] > arr[best]) best = i;
   log(`logits = [${arr.map((v) => v.toFixed(4)).join(", ")}]`, "infer-log");
-  log(`predicted=${best}` + (expected !== undefined ? `, expected=${expected}` : ""), "infer-log");
+  log(`predicted=${predicted}` + (expected !== undefined ? `, expected=${expected}` : ""), "infer-log");
 }
 
 $("run").addEventListener("click", async () => {
