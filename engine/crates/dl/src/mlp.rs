@@ -2,7 +2,7 @@ use burn::nn::{Linear, LinearConfig, Relu};
 use burn::prelude::*;
 use burn::tensor::{Shape, TensorData};
 
-#[derive(Module, Clone, Debug)]
+#[derive(Module, Debug)]
 pub struct Mlp<B: Backend> {
     l1: Linear<B>,
     l2: Linear<B>,
@@ -27,12 +27,12 @@ impl<B: Backend> Mlp<B> {
 
 /// Example: run one forward pass on a flat 784-vector.
 /// Returns 10 logits on CPU for inspection.
-pub async fn classify_flat<B: Backend>(device: &B::Device, input_784: &[f32]) -> Vec<f32> {
+pub fn classify_flat<B: Backend>(device: &B::Device, input_784: &[f32]) -> Vec<f32> {
     let model = Mlp::<B>::new(device);
     let data = TensorData::new(input_784.to_vec(), Shape::new([input_784.len()]));
     let x = Tensor::<B, 1>::from_data(data, device).reshape([1, input_784.len()]);
     let logits = model.forward(x);
-    logits.to_data().await.convert::<f32>().to_vec().unwrap_or_default()
+    logits.to_data().convert::<f32>().to_vec().unwrap_or_default()
 }
 
 /// Staging bridge: patina GpuBuf -> Burn Tensor.
