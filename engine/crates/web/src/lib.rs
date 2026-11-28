@@ -18,6 +18,7 @@ fn stored_ctx() -> Option<Arc<GpuContext>> {
     STATE.with(|s| s.borrow().as_ref().map(|(_, ctx)| ctx.clone()))
 }
 
+#[cfg(target_arch = "wasm32")]
 fn is_init() -> bool {
     STATE.with(|s| s.borrow().is_some())
 }
