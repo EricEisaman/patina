@@ -18,6 +18,8 @@ pub struct Kernels {
     pub hist_bgl: wgpu::BindGroupLayout,
     pub kmeans: wgpu::ComputePipeline,
     pub kmeans_bgl: wgpu::BindGroupLayout,
+    pub dense: wgpu::ComputePipeline,
+    pub dense_bgl: wgpu::BindGroupLayout,
 }
 
 impl Kernels {
@@ -63,7 +65,12 @@ impl Kernels {
             &[bgl_entry(0, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(1, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(2, wgpu::BufferBindingType::Storage { read_only: false }), bgl_entry(3, wgpu::BufferBindingType::Uniform)],
             "kmeans_assign",
         );
-        Self { reduce, reduce_bgl, matmul, matmul_bgl, histogram, hist_bgl, kmeans, kmeans_bgl }
+        let (dense, dense_bgl) = mk(
+            include_str!("../shaders/mlp_dense.wgsl"),
+            &[bgl_entry(0, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(1, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(2, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(3, wgpu::BufferBindingType::Storage { read_only: false }), bgl_entry(4, wgpu::BufferBindingType::Uniform)],
+            "main",
+        );
+        Self { reduce, reduce_bgl, matmul, matmul_bgl, histogram, hist_bgl, kmeans, kmeans_bgl, dense, dense_bgl }
     }
 
     pub async fn sum(&self, ctx: &GpuContext, col: &GpuBuf<f32>) -> f32 {
@@ -189,5 +196,48 @@ impl Kernels {
         }
         ctx.queue.submit([enc.finish()]);
         out
+    }
+
+    /// Dense layer on the single GpuContext: C = relu(A * B + bias) if relu, else C = A * B + bias.
+    /// A is M x K, B is K x N row-major [in, out], bias is N, C is M x N.
+    /// One WebGPU compute dispatch, tiled 16x16 in mlp_dense.wgsl. No CPU fallback,
+    /// no second device. The returned GpuBuf stays on the GPU; callers read it
+    /// via the event-driven GpuBuf::read when they need it on the CPU.
+    pub fn dense(&self, ctx: &GpuContext, a: &GpuBuf<f32>, m: u32, k: u32, b: &GpuBuf<f32>, n: u32, bias: &GpuBuf<f32>, relu: bool) -> GpuBuf<f32> {
+        debug_assert_eq!(a.len as u32, m * k, "dense: A must be M x K");
+        debug_assert_eq!(b.len as u32, k * n, "dense: B must be K x N");
+        debug_assert_eq!(bias.len as u32, n, "dense: bias must be N");
+        let c = GpuBuf::<f32>::zeros(ctx, (m * n) as usize, wgpu::BufferUsages::STORAGE);
+        #[repr(C)]
+        #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+        struct DenseParams { m: u32, k: u32, n: u32, relu: u32 }
+        let params = {
+            use wgpu::util::DeviceExt;
+            ctx.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytemuck::bytes_of(&DenseParams { m, k, n, relu: u32::from(relu) }),
+                usage: wgpu::BufferUsages::UNIFORM,
+            })
+        };
+        let bg = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.dense_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: a.raw.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: b.raw.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: bias.raw.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: c.raw.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: params.as_entire_binding() },
+            ],
+        });
+        let mut enc = ctx.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.dense);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(n.div_ceil(16), m.div_ceil(16), 1);
+        }
+        ctx.queue.submit([enc.finish()]);
+        c
     }
 }
