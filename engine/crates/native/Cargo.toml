@@ -1,0 +1,16 @@
+[package]
+name = "patina-native"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "patina-native"
+path = "src/main.rs"
+
+[dependencies]
+patina-core = { path = "../core" }
+patina-gfx3d = { path = "../gfx3d" }
+patina-compute = { path = "../compute" }
+wgpu.workspace = true
+pollster.workspace = true
+winit = "0.30"

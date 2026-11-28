@@ -1,0 +1,15 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>patina</title>
+<!-- For threads: serve with COOP: same-origin and COEP: require-corp -->
+</head>
+<body>
+<canvas id="canvas" width="1280" height="720"></canvas>
+<script type="module">
+import init, { init as patina_init, gpu_sum } from "./pkg/patina_web.js";
+await init();
+await patina_init("canvas");
+console.log("sum", await gpu_sum(new Float32Array([1,2,3,4])));
+</script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+[workspace]
+members = [
+  "engine/crates/core",
+  "engine/crates/gfx3d",
+  "engine/crates/compute",
+  "engine/crates/dl",
+  "engine/crates/web",
+  "engine/crates/native",
+]
+resolver = "2"
+
+[workspace.dependencies]
+wgpu = { version = "26", features = ["webgpu"] }
+bytemuck = { version = "1.14", features = ["derive"] }
+glam = "0.30"
+futures-channel = "0.3"
+pollster = "0.4"
+thiserror = "2"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+opt-level = 0

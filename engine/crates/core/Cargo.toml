@@ -1,0 +1,11 @@
+[package]
+name = "patina-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+wgpu.workspace = true
+bytemuck.workspace = true
+futures-channel.workspace = true
+pollster.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,19 @@
+[package]
+name = "patina-web"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+patina-core = { path = "../core" }
+patina-gfx3d = { path = "../gfx3d" }
+patina-compute = { path = "../compute" }
+patina-dl = { path = "../dl" }
+wgpu.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement", "Navigator", "Gpu", "GpuCanvasContext", "GpuCanvasConfiguration"] }
+console_error_panic_hook = "0.1"
+js-sys = "0.3"

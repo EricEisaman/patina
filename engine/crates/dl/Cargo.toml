@@ -1,0 +1,11 @@
+[package]
+name = "patina-dl"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+patina-core = { path = "../core" }
+patina-compute = { path = "../compute" }
+wgpu.workspace = true
+bytemuck.workspace = true
+burn = { version = "0.21", features = ["wgpu", "ndarray", "train"] }
