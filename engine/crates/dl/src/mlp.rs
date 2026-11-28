@@ -22,6 +22,7 @@
 //! (`from_weights`) and on the way out (`weights`). The transpose is
 //! tested by round-tripping: `from_weights(w).weights() == w`.
 
+use burn::module::Param;
 use burn::nn::{Linear, LinearConfig, Relu};
 use burn::prelude::*;
 use burn::tensor::{Shape, TensorData};
