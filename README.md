@@ -44,7 +44,7 @@ Web:
 # open http://127.0.0.1:8000/examples/
 ```
 
-Examples: `examples/triangle/` (3D), `examples/kmeans/` (GPU clustering, rendered), `examples/mlp/` (trainable MLP, dataset upload or URL).
+Examples are full-featured, not toys: `examples/triangle/` (3D scene: mesh, instances, orbit camera, color, spin), `examples/kmeans/` (GPU clustering on your CSVs, k / init / convergence, inertia, export), `examples/mlp/` (trainable MLP on your CSVs, any feature count / class count, split, scaling, confusion matrix, weights export). All three load custom datasets: upload up to 20 CSV / JSON files at once, load from URL, or use the built-in demos. Dataset format: CSV `x1,x2,...,label` with optional header row and string labels, or JSON `[[x1,x2,label], ...]` / `[{...}]`.
 
 ## Rules
 
@@ -313,7 +313,7 @@ renderer.render(&view, &[(&mesh, &instance_buf, 1)]);
 Wasm-bindgen glue only. No Burn on web.
 
 ```js
-import init, { init as patina_init, gpu_sum, kmeans_step, KernelMlpModel } from "./pkg/patina_web.js";
+import init, { init as patina_init, gpu_sum, kmeans_step, KernelMlpModel, render_scene } from "./pkg/patina_web.js";
 
 await init();
 await patina_init("canvas");
@@ -327,6 +327,10 @@ await model.accuracy(xs, ys);
 ```
 
 `KernelMlpModel::create` is the fallible factory, because wasm-bindgen constructors cannot return `Result`. `train` validates via `Dataset::new`. Weights stay in the model; `w1()`, `b1()`, `w2()`, `b2()` expose them as separate arrays for persistence.
+
+`render_scene(mesh_kind, azimuth, elevation, distance, spin, r, g, b, instance_count, layout, clear_r, clear_g, clear_b)` is the full 3D entry: mesh 0 = triangle, 1 = quad, 2 = cube; orbit camera via `Camera::orbit`; 1..64 instances in single / grid / ring layout. `render_triangle(angle)` is a backward-compatible wrapper for the single-triangle demo.
+
+Full-featured examples: `examples/dataset.js` is the shared parser (CSV with optional header + string labels, delimiter auto-detect, JSON). MLP and k-means each keep a library of up to 20 loaded datasets, switchable by radio, with per-dataset stats + preview. MLP adds split (shuffle, seed 42), scaling (fit on train only), hidden / lr / epochs, loss curve, train + test accuracy, confusion matrix, per-class accuracy, predict one row, predict test rows, weights download / upload. K-means adds k 2..10, k-means++ / first-k / random init, run 1 / N / to convergence, inertia, centroids table, assignments + centroids CSV export. Triangle adds mesh / instances / layout / color / spin / orbit / background / presets, drag to orbit, scroll to zoom.
 
 ## Scripts
 

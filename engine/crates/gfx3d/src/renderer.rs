@@ -13,9 +13,6 @@ pub struct Renderer {
     camera_bg: wgpu::BindGroup,
     depth: wgpu::TextureView,
     depth_format: wgpu::TextureFormat,
-    clear_color: wgpu::Color,
-    width: u32,
-    height: u32,
 }
 
 impl Renderer {
@@ -94,7 +91,7 @@ impl Renderer {
             multiview: None,
             cache: None,
         });
-        Self { ctx, pipeline, camera_buf, camera_bg, depth, depth_format, clear_color: wgpu::Color::BLACK, width, height }
+        Self { ctx, pipeline, camera_buf, camera_bg, depth, depth_format }
     }
 
     fn make_depth(ctx: &GpuContext, format: wgpu::TextureFormat, w: u32, h: u32) -> wgpu::TextureView {
@@ -111,20 +108,8 @@ impl Renderer {
         tex.create_view(&Default::default())
     }
 
-    pub fn resize(&mut self, w: u32, h: u32) {
-        if w == 0 || h == 0 { return; }
-        self.width = w; self.height = h;
-        self.depth = Self::make_depth(&self.ctx, self.depth_format, w, h);
-    }
-    pub fn size(&self) -> (u32, u32) { (self.width, self.height) }
-    pub fn clear_color(&self) -> wgpu::Color { self.clear_color }
-    pub fn set_clear_color(&mut self, color: wgpu::Color) { self.clear_color = color; }
+    pub fn resize(&mut self, w: u32, h: u32) { self.depth = Self::make_depth(&self.ctx, self.depth_format, w, h); }
 
-    /// Set camera from a `Camera` struct. Same as `set_camera(cam.view_proj(), cam.eye.into())`.
-    pub fn set_camera_from(&self, cam: &crate::Camera) {
-        let eye = [cam.eye.x, cam.eye.y, cam.eye.z];
-        self.set_camera(cam.view_proj(), eye);
-    }
     pub fn set_camera(&self, view_proj: [[f32; 4]; 4], eye: [f32; 3]) {
         let ubo = CameraUbo { view_proj, eye: [eye[0], eye[1], eye[2], 1.0] };
         self.ctx.queue.write_buffer(&self.camera_buf, 0, bytemuck::bytes_of(&ubo));
@@ -137,9 +122,8 @@ impl Renderer {
                 label: Some("mesh-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: target,
-                    depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(self.clear_color), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth,

@@ -1,44 +1,87 @@
 <!doctype html>
-<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - triangle</title>
+<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - 3D scene</title>
 <link rel="icon" type="image/png" href="../favicon.png">
 <link rel="stylesheet" href="../style.css"></head>
 <body><main>
-<header class="top"><h1>Triangle / gfx3d</h1><button id="theme-toggle" type="button" aria-pressed="true">Light mode</button></header>
+<header class="top"><h1>3D Scene / gfx3d</h1><button id="theme-toggle" type="button" aria-pressed="true">Light mode</button></header>
 <p><a href="../">Back to examples</a></p>
-<p>One lit triangle, drawn by <code>patina-gfx3d::Renderer::render</code> on the single <code>GpuContext</code>. Rotates around Y, driven by <code>requestAnimationFrame</code>.</p>
+<p>Full scene via <code>patina-gfx3d::Renderer::render</code> + <code>render_scene</code> on the single <code>GpuContext</code>. Mesh, instances, orbit camera, color, spin, background. Drag the canvas to orbit, scroll to zoom.</p>
 <canvas id="canvas" width="960" height="540"></canvas>
-<div><button id="pause" type="button">Pause</button><span id="fps"></span></div>
+<section><h2>Scene controls</h2>
+<div class="grid2">
+<div>
+<label>Mesh</label><select id="mesh"><option value="0">Triangle (3 verts, 1 tri)</option><option value="1">Quad (4 verts, 2 tris)</option><option value="2" selected>Cube (24 verts, 12 tris)</option></select>
+<label>Instances: <span id="count-val">9</span></label><input id="count" type="range" min="1" max="64" value="9">
+<label>Layout</label><select id="layout"><option value="0">Single</option><option value="1" selected>Grid</option><option value="2">Ring</option></select>
+<label>Color</label><input id="color" type="color" value="#41a6f2">
+</div>
+<div>
+<label>Spin speed: <span id="speed-val">1.0x</span></label><input id="speed" type="range" min="0" max="3" step="0.1" value="1">
+<label>Camera — azimuth: <span id="az-val">0.50</span> · elevation: <span id="el-val">0.40</span> · distance: <span id="dist-val">5.0</span></label>
+<input id="azimuth" type="range" min="-3.14" max="3.14" step="0.01" value="0.5">
+<input id="elevation" type="range" min="-1.4" max="1.4" step="0.01" value="0.4">
+<input id="distance" type="range" min="2" max="10" step="0.1" value="5">
+<label>Background</label><input id="bg" type="color" value="#0b0e14">
+</div>
+</div>
+<div class="row"><button id="pause" type="button">Pause</button><button id="reset-cam" type="button">Reset camera</button><span id="fps"></span><span id="stats" class="hint"></span></div>
+</section>
+<section><h2>Presets</h2>
+<div class="row"><button type="button" data-preset="single-cube">Single cube</button><button type="button" data-preset="grid">Cube grid (25)</button><button type="button" data-preset="ring">Ring (16)</button><button type="button" data-preset="tri">Spinning triangle</button></div>
+<p class="hint">Meshes are built by <code>Mesh::triangle()</code>, <code>Mesh::quad()</code>, <code>Mesh::cube()</code> in <code>patina-gfx3d</code>. Instances are <code>Instance::with_model(model, color)</code> in one vertex buffer. Camera is <code>Camera::orbit(target, azimuth, elevation, distance, aspect)</code>.</p>
+</section>
 <pre id="log"></pre>
 </main>
 <script type="module">
-import init, { init as patina_init, render_triangle } from "../pkg/patina_web.js";
-const themeBtn = document.getElementById("theme-toggle");
-if (themeBtn) {
-  themeBtn.addEventListener("click", () => {
-    const cur = document.documentElement.getAttribute("data-theme");
-    const next = cur === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
-    themeBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
-    themeBtn.textContent = next === "dark" ? "Light mode" : "Dark mode";
-  });
+import init, { init as patina_init, render_scene } from "../pkg/patina_web.js";
+const $ = (id) => document.getElementById(id);
+const logEl = $("log"); const log = (s) => { logEl.textContent += s + "\n"; };
+$("theme-toggle").addEventListener("click", () => { const cur = document.documentElement.getAttribute("data-theme"); const next = cur === "dark" ? "light" : "dark"; document.documentElement.setAttribute("data-theme", next); $("theme-toggle").textContent = next === "dark" ? "Light mode" : "Dark mode"; });
+let running = true, frames = 0, lastFps = performance.now(), start = performance.now(), dragging = false, lastX = 0, lastY = 0;
+const canvas = $("canvas");
+function hexToRgb(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
+function syncLabels() {
+  $("count-val").textContent = $("count").value;
+  $("speed-val").textContent = Number($("speed").value).toFixed(1) + "x";
+  $("az-val").textContent = Number($("azimuth").value).toFixed(2);
+  $("el-val").textContent = Number($("elevation").value).toFixed(2);
+  $("dist-val").textContent = Number($("distance").value).toFixed(1);
+  const meshNames = ["Triangle", "Quad", "Cube"]; const layoutNames = ["Single", "Grid", "Ring"];
+  $("stats").textContent = `${meshNames[Number($("mesh").value)]} • ${$("count").value} instance(s) • ${layoutNames[Number($("layout").value)]}`;
 }
-const logEl = document.getElementById("log");
-const fpsEl = document.getElementById("fps");
-const log = (s) => { logEl.textContent += s + "\n"; };
-const pauseBtn = document.getElementById("pause");
-let running = true, frames = 0, lastFpsTime = performance.now();
-pauseBtn.addEventListener("click", () => { running = !running; pauseBtn.textContent = running ? "Pause" : "Resume"; if (running) requestAnimationFrame(frame); });
+["mesh", "count", "layout", "color", "speed", "azimuth", "elevation", "distance", "bg"].forEach((id) => $(id).addEventListener("input", syncLabels));
+$("pause").addEventListener("click", () => { running = !running; $("pause").textContent = running ? "Pause" : "Resume"; if (running) { start = performance.now() - ((performance.now() - start) % 100000); requestAnimationFrame(frame); } });
+$("reset-cam").addEventListener("click", () => { $("azimuth").value = 0.5; $("elevation").value = 0.4; $("distance").value = 5; syncLabels(); });
+document.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
+  const p = b.dataset.preset;
+  if (p === "single-cube") { $("mesh").value = 2; $("count").value = 1; $("layout").value = 0; }
+  if (p === "grid") { $("mesh").value = 2; $("count").value = 25; $("layout").value = 1; }
+  if (p === "ring") { $("mesh").value = 2; $("count").value = 16; $("layout").value = 2; }
+  if (p === "tri") { $("mesh").value = 0; $("count").value = 1; $("layout").value = 0; }
+  syncLabels();
+}));
+canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", (e) => {
+  if (!dragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY; lastX = e.clientX; lastY = e.clientY;
+  $("azimuth").value = Math.max(-3.14, Math.min(3.14, Number($("azimuth").value) + dx * 0.01));
+  $("elevation").value = Math.max(-1.4, Math.min(1.4, Number($("elevation").value) + dy * 0.01));
+  syncLabels();
+});
+canvas.addEventListener("pointerup", () => { dragging = false; });
+canvas.addEventListener("wheel", (e) => { e.preventDefault(); $("distance").value = Math.max(2, Math.min(10, Number($("distance").value) + Math.sign(e.deltaY) * 0.3)); syncLabels(); }, { passive: false });
+syncLabels();
 try {
-  await init();
-  await patina_init("canvas");
-  log("patina-web loaded. Surface configured. Drawing with Renderer::render.");
-  let start = performance.now();
+  await init(); await patina_init("canvas");
+  log("patina-web loaded. Surface configured. Drawing with Renderer::render via render_scene.");
   function frame(now) {
     if (!running) return;
-    const t = (now - start) / 1000;
-    try { render_triangle(t); } catch (e) { log("render error: " + e); console.error(e); running = false; return; }
+    const t = ((now - start) / 1000) * Number($("speed").value);
+    const [r, g, b] = hexToRgb($("color").value); const [cr, cg, cb] = hexToRgb($("bg").value);
+    try { render_scene(Number($("mesh").value), Number($("azimuth").value), Number($("elevation").value), Number($("distance").value), t, r, g, b, Number($("count").value), Number($("layout").value), cr, cg, cb); }
+    catch (e) { log("render error: " + e); console.error(e); running = false; return; }
     frames++;
-    if (now - lastFpsTime >= 1000) { fpsEl.textContent = " " + frames + " fps"; frames = 0; lastFpsTime = now; }
+    if (now - lastFps >= 1000) { $("fps").textContent = " " + frames + " fps"; frames = 0; lastFps = now; }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

@@ -10,15 +10,17 @@ use wasm_bindgen_futures::JsFuture;
 // single-threaded, so the correct home is thread_local, which needs
 // neither Send nor Sync. The surface stays alive here for as long as
 // rendering uses it; dropping it in init was a fake init.
-struct TriangleScene {
+/// Full scene: one renderer, three meshes (triangle / quad / cube),
+/// one instance buffer sized for 64 instances. Created once, reused.
+struct Scene {
     renderer: patina_gfx3d::Renderer,
-    mesh: patina_gfx3d::Mesh,
+    meshes: Vec<patina_gfx3d::Mesh>,
     instance_buf: patina_core::GpuBuf<patina_gfx3d::Instance>,
 }
 
 thread_local! {
     static STATE: RefCell<Option<(wgpu::Surface<'static>, Arc<GpuContext>, wgpu::TextureFormat, u32, u32)>> = RefCell::new(None);
-    static TRIANGLE: RefCell<Option<TriangleScene>> = RefCell::new(None);
+    static SCENE: RefCell<Option<Scene>> = RefCell::new(None);
 }
 
 fn stored_ctx() -> Option<Arc<GpuContext>> {
@@ -81,66 +83,115 @@ pub async fn init(canvas_id: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
-/// Real 3D draw: one lit, rotating triangle via `patina-gfx3d::Renderer`.
-/// Call after `init(canvas_id)`. Event-driven only: no loop here, JS drives
-/// frames with `requestAnimationFrame` and passes the angle.
-/// `angle_rad` rotates the triangle around Y (and half around X).
-/// Returns Err if `init` was not called yet, or the surface is lost.
+/// Full-featured 3D draw: mesh / camera / color / instances.
+/// Call after `init(canvas_id)`. Event-driven: JS drives frames with
+/// `requestAnimationFrame` and passes camera + spin.
+/// - `mesh_kind`: 0 = triangle, 1 = quad, 2 = cube
+/// - `azimuth`, `elevation`, `distance`: orbit camera via `Camera::orbit`
+/// - `spin`: rotation around Y (plus 0.5x around X)
+/// - `r,g,b`: instance color
+/// - `instance_count`: 1..=64
+/// - `layout`: 0 = single, 1 = grid, 2 = ring
+/// - `clear_r,clear_g,clear_b`: clear color
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
-pub fn render_triangle(angle_rad: f32) -> Result<(), JsValue> {
-    if !angle_rad.is_finite() {
-        return Err(JsValue::from_str("render_triangle: angle_rad must be finite"));
+pub fn render_scene(
+    mesh_kind: u32,
+    azimuth: f32,
+    elevation: f32,
+    distance: f32,
+    spin: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    instance_count: u32,
+    layout: u32,
+    clear_r: f32,
+    clear_g: f32,
+    clear_b: f32,
+) -> Result<(), JsValue> {
+    if mesh_kind > 2 { return Err(JsValue::from_str("render_scene: mesh_kind must be 0, 1, or 2")); }
+    if !(azimuth.is_finite() && elevation.is_finite() && distance.is_finite() && spin.is_finite()) {
+        return Err(JsValue::from_str("render_scene: camera / spin must be finite"));
     }
+    if !(distance > 0.0) { return Err(JsValue::from_str("render_scene: distance must be > 0")); }
+    if instance_count == 0 || instance_count > 64 {
+        return Err(JsValue::from_str("render_scene: instance_count must be 1..=64"));
+    }
+    if layout > 2 { return Err(JsValue::from_str("render_scene: layout must be 0, 1, or 2")); }
     STATE.with(|s| {
         let borrowed = s.borrow();
         let (surface, ctx, format, width, height) = match borrowed.as_ref() {
             Some(v) => v,
-            None => return Err(JsValue::from_str("render_triangle: call init(canvas_id) first")),
+            None => return Err(JsValue::from_str("render_scene: call init(canvas_id) first")),
         };
         let ctx = ctx.clone();
         let format = *format;
         let width = *width;
         let height = *height;
-        // Create the triangle scene once, reuse it for every frame.
-        TRIANGLE.with(|tcell| {
-            let mut guard = tcell.borrow_mut();
+        SCENE.with(|cell| {
+            let mut guard = cell.borrow_mut();
             if guard.is_none() {
-                let verts = [
-                    patina_gfx3d::Vertex { pos: [-0.8, -0.7, 0.0], normal: [0.0, 0.0, 1.0], uv: [0.0, 0.0] },
-                    patina_gfx3d::Vertex { pos: [0.8, -0.7, 0.0], normal: [0.0, 0.0, 1.0], uv: [1.0, 0.0] },
-                    patina_gfx3d::Vertex { pos: [0.0, 0.8, 0.0], normal: [0.0, 0.0, 1.0], uv: [0.5, 1.0] },
+                let meshes = vec![
+                    patina_gfx3d::Mesh::triangle(&ctx),
+                    patina_gfx3d::Mesh::quad(&ctx),
+                    patina_gfx3d::Mesh::cube(&ctx),
                 ];
-                let mesh = patina_gfx3d::Mesh::upload(&ctx, &verts, &[0, 1, 2]);
-                let instance = patina_gfx3d::Instance {
-                    model: glam::Mat4::IDENTITY.to_cols_array_2d(),
-                    color: [0.25, 0.65, 0.95, 1.0],
-                };
-                let instance_buf = patina_core::GpuBuf::<patina_gfx3d::Instance>::from_slice(&ctx, &[instance], wgpu::BufferUsages::VERTEX);
+                let instances = vec![patina_gfx3d::Instance::identity([1.0, 1.0, 1.0, 1.0]); 64];
+                let instance_buf = patina_core::GpuBuf::<patina_gfx3d::Instance>::from_slice(&ctx, &instances, wgpu::BufferUsages::VERTEX);
                 let renderer = patina_gfx3d::Renderer::new(ctx.clone(), format, width, height);
-                let cam = patina_gfx3d::Camera {
-                    eye: glam::Vec3::new(0.0, 0.0, 3.0),
-                    target: glam::Vec3::new(0.0, 0.0, 0.0),
-                    up: glam::Vec3::new(0.0, 1.0, 0.0),
-                    fov_y: 0.785,
-                    aspect: width as f32 / height as f32,
-                    near: 0.1,
-                    far: 100.0,
-                };
-                renderer.set_camera(cam.view_proj(), [0.0, 0.0, 3.0]);
-                *guard = Some(TriangleScene { renderer, mesh, instance_buf });
+                *guard = Some(Scene { renderer, meshes, instance_buf });
             }
             let scene = guard.as_mut().unwrap();
-            // Rotate the instance in place, no rebuild.
-            let model = glam::Mat4::from_rotation_y(angle_rad) * glam::Mat4::from_rotation_x(angle_rad * 0.5);
-            let instance = patina_gfx3d::Instance { model: model.to_cols_array_2d(), color: [0.25, 0.65, 0.95, 1.0] };
-            ctx.queue.write_buffer(&scene.instance_buf.raw, 0, bytemuck::bytes_of(&instance));
-            let frame = surface.get_current_texture().map_err(|e| JsValue::from_str(&format!("render_triangle: get_current_texture failed: {e:?}")))?;
+            // Orbit camera, same math as Camera::orbit in gfx3d.
+            let cam = patina_gfx3d::Camera::orbit(
+                glam::Vec3::ZERO, azimuth, elevation, distance, width as f32 / height as f32,
+            );
+            scene.renderer.set_camera_from(&cam);
+            scene.renderer.set_clear_color(wgpu::Color { r: clear_r as f64, g: clear_g as f64, b: clear_b as f64, a: 1.0 });
+            // Instances: single / grid / ring, all rotating with spin.
+            let count = instance_count as usize;
+            let mut instances = Vec::with_capacity(count);
+            let color = [r, g, b, 1.0];
+            if layout == 0 {
+                let model = glam::Mat4::from_rotation_y(spin) * glam::Mat4::from_rotation_x(spin * 0.5);
+                instances.push(patina_gfx3d::Instance::with_model(model.to_cols_array_2d(), color));
+            } else if layout == 1 {
+                let cols = (count as f32).sqrt().ceil() as usize;
+                let rows = count.div_ceil(cols);
+                for i in 0..count {
+                    let col = i % cols; let row = i / cols;
+                    let x = (col as f32 - (cols - 1) as f32 / 2.0) * 1.7;
+                    let y = (row as f32 - (rows - 1) as f32 / 2.0) * 1.7;
+                    let model = glam::Mat4::from_translation(glam::Vec3::new(x, y, 0.0))
+                        * glam::Mat4::from_rotation_y(spin + i as f32 * 0.3)
+                        * glam::Mat4::from_scale(glam::Vec3::splat(0.55));
+                    instances.push(patina_gfx3d::Instance::with_model(model.to_cols_array_2d(), color));
+                }
+            } else {
+                for i in 0..count {
+                    let a = i as f32 / count as f32 * std::f32::consts::TAU;
+                    let x = a.cos() * 1.8; let y = a.sin() * 1.8;
+                    let model = glam::Mat4::from_translation(glam::Vec3::new(x, y, 0.0))
+                        * glam::Mat4::from_rotation_y(spin + i as f32 * 0.3)
+                        * glam::Mat4::from_scale(glam::Vec3::splat(0.5));
+                    instances.push(patina_gfx3d::Instance::with_model(model.to_cols_array_2d(), color));
+                }
+            }
+            ctx.queue.write_buffer(&scene.instance_buf.raw, 0, bytemuck::cast_slice(&instances));
+            let frame = surface.get_current_texture().map_err(|e| JsValue::from_str(&format!("render_scene: get_current_texture failed: {e:?}")))?;
             let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-            scene.renderer.render(&view, &[(&scene.mesh, &scene.instance_buf.raw, 1)]);
+            scene.renderer.render(&view, &[(&scene.meshes[mesh_kind as usize], &scene.instance_buf.raw, count as u32)]);
             frame.present();
             Ok(())
         })
     })
+}
+
+/// Backward-compatible wrapper: one lit, rotating triangle.
+/// Same as `render_scene(0, 0, 0.2, 3, angle, 0.25, 0.65, 0.95, 1, 0, 0, 0, 0)`.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+pub fn render_triangle(angle_rad: f32) -> Result<(), JsValue> {
+    render_scene(0, 0.0, 0.2, 3.0, angle_rad, 0.25, 0.65, 0.95, 1, 0, 0.0, 0.0, 0.0)
 }
 
 /// One real k-means assignment step on the GPU. Event-driven only:

@@ -5,21 +5,14 @@
 <body><main>
 <header class="top"><h1>patina examples</h1><button id="theme-toggle" type="button" aria-pressed="true">Light mode</button></header>
 <p>Build first: <code>./scripts/build.sh</code> then serve: <code>python3 examples/serve.py</code></p>
-<a class="card" href="./triangle/"><strong>1. Triangle / gfx3d</strong> — real WebGPU triangle, camera, instancing</a>
-<a class="card" href="./kmeans/"><strong>2. K-means / compute</strong> — GPU clustering, rendered as points</a>
-<a class="card" href="./mlp/"><strong>3. MLP / dl</strong> — real training + inference, dataset upload or URL</a>
-<p class="hint">All three share one <code>GpuContext</code> from <code>patina-core</code>. Only <code>patina-web</code> touches the browser.</p>
+<p>All three are full-featured. Load <strong>your own datasets</strong>: upload up to 20 CSV / JSON files at once, load from URL, or use the built-in demos. Dataset format: CSV <code>x1,x2,...,label</code> with optional header + string labels, or JSON <code>[[x..,label],...]</code> / <code>[{...}]</code>.</p>
+<a class="card" href="./triangle/"><strong>1. 3D Scene / gfx3d</strong> — mesh (triangle / quad / cube), 1..64 instances, grid / ring layouts, orbit camera (drag + scroll), color, spin, background, presets</a>
+<a class="card" href="./kmeans/"><strong>2. K-means / compute</strong> — your CSVs (every column is a feature), k 2..10, k-means++ / first-k / random init, run 1 / N / to convergence, inertia, centroids table, download assignments + centroids</a>
+<a class="card" href="./mlp/"><strong>3. MLP / dl</strong> — your CSVs (any feature count, any class count), dataset library of 20, train/test split, scaling (none / standardize / min-max), hidden / lr / epochs, loss curve, train + test accuracy, confusion matrix, per-class accuracy, predict one row + predict test rows, download / upload weights JSON</a>
+<p class="hint">All three share one <code>GpuContext</code> from <code>patina-core</code>. Only <code>patina-web</code> touches the browser. Shared dataset parsing lives in <code>examples/dataset.js</code>. Sample files: <code>examples/datasets/iris-like.csv</code>, <code>spirals.csv</code>, <code>blobs.csv</code>.</p>
 </main>
 <script type="module">
 const themeBtn = document.getElementById("theme-toggle");
-if (themeBtn) {
-  themeBtn.addEventListener("click", () => {
-    const cur = document.documentElement.getAttribute("data-theme");
-    const next = cur === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
-    themeBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
-    themeBtn.textContent = next === "dark" ? "Light mode" : "Dark mode";
-  });
-}
+if (themeBtn) { themeBtn.addEventListener("click", () => { const cur = document.documentElement.getAttribute("data-theme"); const next = cur === "dark" ? "light" : "dark"; document.documentElement.setAttribute("data-theme", next); themeBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false"); themeBtn.textContent = next === "dark" ? "Light mode" : "Dark mode"; }); }
 </script>
 </body></html>
