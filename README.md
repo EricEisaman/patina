@@ -17,7 +17,7 @@
 
 # patina
 
-![Patina hero](assets/hero.jpg)
+[Patina hero](assets/hero.jpg)
 
 One shared WebGPU core for data science, deep learning, and 3D. Rust on native and web. No second GPU runtime, no CPU copies between modules.
 
