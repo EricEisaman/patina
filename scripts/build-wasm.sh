@@ -16,4 +16,7 @@ cp "$ROOT/examples/pkg/"* engine/crates/web/www/pkg/
 # Shared stylesheet for the www demo. Fail loudly if missing, same as pkg.
 test -f "$ROOT/examples/style.css" || { echo "ERROR: $ROOT/examples/style.css missing"; exit 1; }
 cp "$ROOT/examples/style.css" engine/crates/web/www/style.css
+# Shared favicon for the www demo. Fail loudly if missing, same as pkg.
+test -f "$ROOT/examples/favicon.png" || { echo "ERROR: $ROOT/examples/favicon.png missing"; exit 1; }
+cp "$ROOT/examples/favicon.png" engine/crates/web/www/favicon.png
 echo "Wasm build OK -> examples/pkg"

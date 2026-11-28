@@ -11,6 +11,7 @@ patina-core = { path = "../core" }
 patina-compute = { path = "../compute" }
 patina-gfx3d = { path = "../gfx3d" }
 glam.workspace = true
+bytemuck.workspace = true
 wgpu.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
