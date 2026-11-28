@@ -8,7 +8,7 @@ struct KParams { n: u32, d: u32, k: u32, _pad: u32 };
 fn kmeans_assign(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= p.n) { return; }
   var best = 0u;
-  var best_dist = 3.4028235e38;
+  var best_dist = 1.0e38;
   for (var c = 0u; c < p.k; c++) {
     var dist = 0.0;
     for (var j = 0u; j < p.d; j++) {
