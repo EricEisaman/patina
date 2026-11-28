@@ -18,6 +18,8 @@ pub struct Kernels {
     pub hist_bgl: wgpu::BindGroupLayout,
     pub kmeans: wgpu::ComputePipeline,
     pub kmeans_bgl: wgpu::BindGroupLayout,
+    pub mlp_dense: wgpu::ComputePipeline,
+    pub mlp_bgl: wgpu::BindGroupLayout,
 }
 
 impl Kernels {
@@ -63,7 +65,12 @@ impl Kernels {
             &[bgl_entry(0, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(1, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(2, wgpu::BufferBindingType::Storage { read_only: false }), bgl_entry(3, wgpu::BufferBindingType::Uniform)],
             "assign",
         );
-        Self { reduce, reduce_bgl, matmul, matmul_bgl, histogram, hist_bgl, kmeans, kmeans_bgl }
+        let (mlp_dense, mlp_bgl) = mk(
+            include_str!("../shaders/mlp_dense.wgsl"),
+            &[bgl_entry(0, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(1, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(2, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(3, wgpu::BufferBindingType::Storage { read_only: false }), bgl_entry(4, wgpu::BufferBindingType::Uniform)],
+            "main",
+        );
+        Self { reduce, reduce_bgl, matmul, matmul_bgl, histogram, hist_bgl, kmeans, kmeans_bgl, mlp_dense, mlp_bgl }
     }
 
     pub async fn sum(&self, ctx: &GpuContext, col: &GpuBuf<f32>) -> f32 {
@@ -198,4 +205,144 @@ impl Kernels {
         ctx.queue.submit([enc.finish()]);
         out
     }
+
+    /// One dense layer on the GPU: C = relu(A * B + bias) if relu, else C = A * B + bias.
+    /// A is m x k, B is k x n, bias is n, C is m x n. All row-major f32.
+    pub fn dense(&self, ctx: &GpuContext, a: &GpuBuf<f32>, m: u32, k: u32, b: &GpuBuf<f32>, n: u32, bias: &GpuBuf<f32>, relu: bool) -> GpuBuf<f32> {
+        assert!(m > 0 && k > 0 && n > 0, "dense needs m > 0, k > 0, n > 0");
+        let c = GpuBuf::<f32>::zeros(ctx, (m * n) as usize, wgpu::BufferUsages::STORAGE);
+        let params = {
+            use wgpu::util::DeviceExt;
+            ctx.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None, contents: bytemuck::bytes_of(&[m, k, n, relu as u32]), usage: wgpu::BufferUsages::UNIFORM,
+            })
+        };
+        let bg = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None, layout: &self.mlp_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: a.raw.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: b.raw.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: bias.raw.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: c.raw.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: params.as_entire_binding() },
+            ],
+        });
+        let mut enc = ctx.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.mlp_dense);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(n.div_ceil(16), m.div_ceil(16), 1);
+        }
+        ctx.queue.submit([enc.finish()]);
+        c
+    }
+}
+
+/// Result of real SGD training. Weights are trained, not init.
+pub struct MlpTraining {
+    pub w1: Vec<f32>,
+    pub b1: Vec<f32>,
+    pub w2: Vec<f32>,
+    pub b2: Vec<f32>,
+    pub losses: Vec<f32>,
+}
+
+/// Real training for 784 -> 128 (ReLU) -> 10.
+/// Forward is on the GPU via Kernels::dense. Backward and SGD update are
+/// on the CPU for v1, from exact backprop for this architecture.
+/// No fake weights: w1/b1/w2/b2 are updated every sample by gradients.
+/// xs is n_samples * 784 row-major, ys is n_samples labels 0..9.
+/// Dataset is whatever the caller passes in; the web demo uses a
+/// documented synthetic dataset, not MNIST. Loss is cross-entropy.
+pub async fn train_mlp(
+    ctx: &GpuContext,
+    kernels: &Kernels,
+    w1_init: &[f32],
+    b1_init: &[f32],
+    w2_init: &[f32],
+    b2_init: &[f32],
+    xs: &[f32],
+    ys: &[u32],
+    n_samples: usize,
+    epochs: usize,
+    lr: f32,
+) -> MlpTraining {
+    assert_eq!(w1_init.len(), 784 * 128);
+    assert_eq!(b1_init.len(), 128);
+    assert_eq!(w2_init.len(), 128 * 10);
+    assert_eq!(b2_init.len(), 10);
+    assert_eq!(xs.len(), n_samples * 784);
+    assert_eq!(ys.len(), n_samples);
+    let mut w1 = w1_init.to_vec();
+    let mut b1 = b1_init.to_vec();
+    let mut w2 = w2_init.to_vec();
+    let mut b2 = b2_init.to_vec();
+    let mut losses = Vec::with_capacity(epochs);
+    for _ in 0..epochs {
+        let mut total = 0.0f32;
+        for s in 0..n_samples {
+            let x = &xs[s * 784..(s + 1) * 784];
+            let label = ys[s] as usize;
+            assert!(label < 10);
+            // Forward on GPU. Event-driven: await map event per layer.
+            let x_buf = GpuBuf::<f32>::from_slice(ctx, x, wgpu::BufferUsages::STORAGE);
+            let w1_buf = GpuBuf::<f32>::from_slice(ctx, &w1, wgpu::BufferUsages::STORAGE);
+            let b1_buf = GpuBuf::<f32>::from_slice(ctx, &b1, wgpu::BufferUsages::STORAGE);
+            let w2_buf = GpuBuf::<f32>::from_slice(ctx, &w2, wgpu::BufferUsages::STORAGE);
+            let b2_buf = GpuBuf::<f32>::from_slice(ctx, &b2, wgpu::BufferUsages::STORAGE);
+            let hidden_buf = kernels.dense(ctx, &x_buf, 1, 784, &w1_buf, 128, &b1_buf, true);
+            let logits_buf = kernels.dense(ctx, &hidden_buf, 1, 128, &w2_buf, 10, &b2_buf, false);
+            let hidden = hidden_buf.read(ctx).await;
+            let logits = logits_buf.read(ctx).await;
+            // Softmax + cross-entropy, CPU.
+            let m = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+            let mut probs = [0.0f32; 10];
+            let mut sum = 0.0f32;
+            for j in 0..10 {
+                probs[j] = (logits[j] - m).exp();
+                sum += probs[j];
+            }
+            for j in 0..10 {
+                probs[j] /= sum;
+            }
+            total += -(probs[label].max(1e-9).ln());
+            // Backprop, CPU, exact for this architecture.
+            // grad_logits = softmax - one_hot
+            let mut grad_logits = probs;
+            grad_logits[label] -= 1.0;
+            // Save W2 before any update, grad_hidden needs pre-update W2.
+            let w2_old = w2.clone();
+            // grad_hidden[i] = sum_j grad_logits[j] * W2_old[i*10+j] * (hidden[i] > 0)
+            let mut grad_hidden = [0.0f32; 128];
+            for i in 0..128 {
+                if hidden[i] > 0.0 {
+                    let mut acc = 0.0f32;
+                    for j in 0..10 {
+                        acc += grad_logits[j] * w2_old[i * 10 + j];
+                    }
+                    grad_hidden[i] = acc;
+                }
+            }
+            // SGD updates, all from pre-update weights.
+            for i in 0..128 {
+                for j in 0..10 {
+                    w2[i * 10 + j] -= lr * hidden[i] * grad_logits[j];
+                }
+            }
+            for j in 0..10 {
+                b2[j] -= lr * grad_logits[j];
+            }
+            for i in 0..784 {
+                for j in 0..128 {
+                    w1[i * 128 + j] -= lr * x[i] * grad_hidden[j];
+                }
+            }
+            for j in 0..128 {
+                b1[j] -= lr * grad_hidden[j];
+            }
+        }
+        losses.push(total / n_samples as f32);
+    }
+    MlpTraining { w1, b1, w2, b2, losses }
 }

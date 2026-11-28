@@ -6,7 +6,7 @@ Build once from repo root:
 ```
 ./examples/build.sh
 # or manually:
-wasm-pack build --target web --release --out-dir examples/pkg engine/crates/web
+wasm-pack build --target web --release --out-dir "$PWD/examples/pkg" engine/crates/web  # absolute out-dir, see scripts/build-wasm.sh
 ```
 
 Serve from repo root (COOP/COEP headers needed only if you enable threads):

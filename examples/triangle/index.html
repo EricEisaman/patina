@@ -1,15 +1,25 @@
 <!doctype html>
-<html>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - triangle</title>
-<style>body{font-family:system-ui,sans-serif;margin:20px} canvas{border:1px solid #333;width:100%;max-width:960px;display:block} </style>
-</head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - triangle</title>
+<link rel="stylesheet" href="../style.css"></head>
 <body>
-<h1>Triangle / gfx3d</h1>
+<header class="top"><h1>Triangle / gfx3d</h1><button id="theme-toggle" type="button" aria-pressed="false">Dark mode</button></header>
 <p><a href="../">Back to examples</a></p>
 <canvas id="canvas" width="960" height="540"></canvas>
 <pre id="log"></pre>
 <script type="module">
 import init, { init as patina_init } from "../pkg/patina_web.js";
+
+const themeBtn = document.getElementById("theme-toggle");
+if (themeBtn) {
+  themeBtn.addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme");
+    const next = cur === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    themeBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
+    themeBtn.textContent = next === "dark" ? "Light mode" : "Dark mode";
+  });
+}
+
 const log = (s) => document.getElementById("log").textContent += s + "\n";
 try {
   await init();
@@ -18,5 +28,4 @@ try {
   log("Next: call Renderer::render() from Rust once you expose a draw call.");
 } catch (e) { log("Error: " + e); console.error(e); }
 </script>
-</body>
-</html>
+</body></html>

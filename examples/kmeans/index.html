@@ -1,16 +1,26 @@
 <!doctype html>
-<html>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - k-means</title>
-<style>body{font-family:system-ui,sans-serif;margin:20px} canvas{border:1px solid #333;width:100%;max-width:960px;display:block} button{padding:8px 16px;margin:8px 8px 8px 0}</style>
-</head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina - k-means</title>
+<link rel="stylesheet" href="../style.css"></head>
 <body>
-<h1>K-means / compute</h1>
+<header class="top"><h1>K-means / compute</h1><button id="theme-toggle" type="button" aria-pressed="false">Dark mode</button></header>
 <p><a href="../">Back to examples</a></p>
 <canvas id="canvas" width="960" height="540"></canvas>
 <div><button id="run">Run k-means step</button><button id="sum">GPU sum test</button></div>
 <pre id="log"></pre>
 <script type="module">
 import init, { gpu_sum, kmeans_step } from "../pkg/patina_web.js";
+
+const themeBtn = document.getElementById("theme-toggle");
+if (themeBtn) {
+  themeBtn.addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme");
+    const next = cur === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    themeBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
+    themeBtn.textContent = next === "dark" ? "Light mode" : "Dark mode";
+  });
+}
+
 const log = (s) => document.getElementById("log").textContent += s + "\n";
 await init();
 log("Loaded. Points live in a GpuBuf<f32> (n x 2).");
@@ -22,7 +32,6 @@ document.getElementById("sum").addEventListener("click", async () => {
 });
 document.getElementById("run").addEventListener("click", async () => {
   try {
-    // 4 points in 2D, 2 centroids. Points 0,1 near centroid 0; 2,3 near centroid 1.
     const points = new Float32Array([0,0, 0.1,0.1, 10,10, 10.1,10.1]);
     const centroids = new Float32Array([0,0, 10,10]);
     const out = await kmeans_step(points, centroids, 4, 2, 2);
@@ -30,5 +39,4 @@ document.getElementById("run").addEventListener("click", async () => {
   } catch (e) { log("Error: " + e); console.error(e); }
 });
 </script>
-</body>
-</html>
+</body></html>

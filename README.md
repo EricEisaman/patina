@@ -20,8 +20,7 @@ cargo run -p patina-native
 
 Web:
 ```
-cd engine/crates/web
-wasm-pack build --target web --out-dir www/pkg
+./scripts/build-wasm.sh  # writes examples/pkg, copies to engine/crates/web/www/pkg
 # serve www/ with COOP/COEP headers if you enable threads
 python3 -m http.server -d www 8000
 ```

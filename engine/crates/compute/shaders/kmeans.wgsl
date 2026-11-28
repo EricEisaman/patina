@@ -17,5 +17,5 @@ fn assign(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     if (dist < best_dist) { best_dist = dist; best = c; }
   }
-  assignments[gid.x] = best;
+  assign[gid.x] = best;
 }

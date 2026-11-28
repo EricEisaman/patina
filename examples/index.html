@@ -1,14 +1,23 @@
 <!doctype html>
-<html>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina examples</title>
-<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 16px} a{display:block;padding:12px 0;border-bottom:1px solid #ddd} code{background:#eee;padding:2px 6px}</style>
-</head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>patina examples</title>
+<link rel="stylesheet" href="./style.css"></head>
 <body>
-<h1>patina examples</h1>
-<p>Build first: <code>./examples/build.sh</code> then serve: <code>python3 examples/serve.py</code></p>
-<a href="./triangle/">1. Triangle / gfx3d - camera, mesh, instancing</a>
-<a href="./kmeans/">2. K-means / compute - GPU clustering, rendered as points</a>
-<a href="./mlp/">3. MLP / dl - Burn forward pass in the browser</a>
-<p>All three share one <code>GpuContext</code> from <code>patina-core</code>. Only <code>patina-web</code> touches the browser.</p>
-</body>
-</html>
+<header class="top"><h1>patina examples</h1><button id="theme-toggle" type="button" aria-pressed="false">Dark mode</button></header>
+<p>Build first: <code>./scripts/build-wasm.sh</code> then serve: <code>python3 examples/serve.py</code></p>
+<a class="card" href="./triangle/"><strong>1. Triangle / gfx3d</strong> — camera, mesh, instancing</a>
+<a class="card" href="./kmeans/"><strong>2. K-means / compute</strong> — GPU clustering, rendered as points</a>
+<a class="card" href="./mlp/"><strong>3. MLP / dl</strong> — real training + inference, dataset upload or URL</a>
+<p class="hint">All three share one <code>GpuContext</code> from <code>patina-core</code>. Only <code>patina-web</code> touches the browser.</p>
+<script type="module">
+const themeBtn = document.getElementById("theme-toggle");
+if (themeBtn) {
+  themeBtn.addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme");
+    const next = cur === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    themeBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
+    themeBtn.textContent = next === "dark" ? "Light mode" : "Dark mode";
+  });
+}
+</script>
+</body></html>
