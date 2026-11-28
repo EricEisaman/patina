@@ -60,12 +60,13 @@ fn cached_kernels(ctx: &Arc<GpuContext>) -> Kernels {
     })
 }
 
-fn err<T>(e: impl ToString) -> JsValue {
+fn err(e: impl ToString) -> JsValue {
     JsValue::from_str(&e.to_string())
 }
 
-/// Surface init. One GpuContext for this canvas. No fallback, no second Device.
-/// JS just calls this, then calls render_scene per frame.
+/// Surface init. WebGPU only, wasm32 only, event driven. No WebGL fallback, no CPU fallback.
+/// JS just calls this, then calls render_scene per frame. One GpuContext for this canvas.
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub async fn init(canvas_id: &str) -> Result<(), JsValue> {
     let window = web_sys::window().ok_or("no window")?;
@@ -82,10 +83,11 @@ pub async fn init(canvas_id: &str) -> Result<(), JsValue> {
     // Leak the Instance so the Surface can be 'static. GpuContext::from_instance
     // takes &Instance, the Surface must outlive the call, and render_scene
     // needs the Surface on later frames. This is the wgpu 'static surface pattern.
+    // Canvas exists only on wasm32 in wgpu 26, so this whole fn is cfg-gated to wasm32.
     let instance: &'static wgpu::Instance = Box::leak(Box::new(wgpu::Instance::new(&wgpu::InstanceDescriptor::default())));
     let surface = instance
         .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
-        .map_err(|e| err(e))?;
+        .map_err(err)?;
     let surface: &'static wgpu::Surface<'static> = Box::leak(Box::new(surface));
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
@@ -94,7 +96,7 @@ pub async fn init(canvas_id: &str) -> Result<(), JsValue> {
             force_fallback_adapter: false,
         })
         .await
-        .ok_or("no adapter found")?;
+        .map_err(err)?;
     let caps = surface.get_capabilities(&adapter);
     let format = caps.formats.first().copied().ok_or("no surface format")?;
     let ctx = Arc::new(GpuContext::from_instance(instance, Some(surface)).await);
@@ -119,6 +121,15 @@ pub async fn init(canvas_id: &str) -> Result<(), JsValue> {
         s.height = height;
     });
     Ok(())
+}
+
+/// Host build of init. patina-web is wasm32 WebGPU only. On host, cargo check
+/// must still compile, so this returns a real error instead of a fake surface.
+/// No fallback, no WebGL, no CPU render.
+#[cfg(not(target_arch = "wasm32"))]
+#[wasm_bindgen]
+pub async fn init(_canvas_id: &str) -> Result<(), JsValue> {
+    Err(JsValue::from_str("init(canvas_id) requires wasm32 WebGPU"))
 }
 
 /// Compute init. One GpuContext for compute-only pages. Explicit, idempotent.
@@ -254,11 +265,8 @@ pub async fn kmeans_step(points: Vec<f32>, n: u32, d: u32, centroids: Vec<f32>, 
 /// Rust owns weights, config, kernels, and the single GpuContext. No JS training logic.
 #[wasm_bindgen]
 pub struct KernelMlpModel {
-    #[wasm_bindgen(skip)]
     inner: KernelMlp,
-    #[wasm_bindgen(skip)]
     kernels: Kernels,
-    #[wasm_bindgen(skip)]
     ctx: Arc<GpuContext>,
 }
 

@@ -39,7 +39,7 @@ const CENTROIDS = new Float32Array([0, 0, 10, 10]);
 function draw(assign) {
   const c = $("kcanvas"); const g = c.getContext("2d");
   g.clearRect(0, 0, c.width, c.height);
-  const colors = ["#C8FF2E", "#6E8BFF"];
+  const colors = ["#D9A06F", "#2AA5A0"];
   for (let i = 0; i < 24; i++) {
     const x = POINTS[i * 2], y = POINTS[i * 2 + 1];
     const px = 40 + (x / 10.5) * (c.width - 80);

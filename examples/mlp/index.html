@@ -48,11 +48,11 @@ function drawLoss(losses) {
   const max = Math.max(...losses); const min = Math.min(...losses); const range = Math.max(1e-6, max - min);
   const pts = losses.map((v, i) => [(i / Math.max(1, losses.length - 1)) * (W - 20) + 10, 10 + (1 - (v - min) / range) * (H - 20)]);
   g.beginPath(); pts.forEach(([x, y], i) => { if (i === 0) g.moveTo(x, y); else g.lineTo(x, y); });
-  g.strokeStyle = "#C8FF2E"; g.lineWidth = 2.5; g.stroke();
+  g.strokeStyle = "#D9A06F"; g.lineWidth = 2.5; g.stroke();
   g.lineTo(pts[pts.length - 1][0], H); g.lineTo(pts[0][0], H); g.closePath();
-  g.fillStyle = "rgba(200,255,46,0.12)"; g.fill();
+  g.fillStyle = "rgba(217,160,111,0.18)"; g.fill();
   const [lx, ly] = pts[pts.length - 1];
-  g.beginPath(); g.arc(lx, ly, 5, 0, Math.PI * 2); g.fillStyle = "#C8FF2E"; g.fill();
+  g.beginPath(); g.arc(lx, ly, 5, 0, Math.PI * 2); g.fillStyle = "#D9A06F"; g.fill();
 }
 $("train").addEventListener("click", async () => {
   const btn = $("train"); const status = $("train-status"); btn.disabled = true;

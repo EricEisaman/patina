@@ -3,7 +3,7 @@
   --bg:#0A0B0E; --bg-2:#101318; --surface:#14181E; --surface-2:#1A1F27;
   --line:#232A33; --line-strong:#39424E;
   --text:#F2F0E9; --muted:#9AA3AD; --faint:#6A727C;
-  --accent:#C8FF2E; --accent-2:#6E8BFF; --accent-warm:#FF6B2C; --danger:#FF5A5A;
+  --accent:#D9A06F; --accent-2:#2AA5A0; --accent-warm:#C68B59; --danger:#FF5A5A;
   --radius:20px; --radius-sm:12px;
   --font-display:"Space Grotesk","Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
   --font-mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
@@ -13,7 +13,7 @@
   --bg:#F4F1EA; --bg-2:#EDE9DF; --surface:#FFFFFF; --surface-2:#EDE9DF;
   --line:#D8D2C4; --line-strong:#B9B2A0;
   --text:#0A0B0E; --muted:#5A5E66; --faint:#8A8E96;
-  --accent:#2A6B00; --accent-2:#2A4BFF; --accent-warm:#D94A00;
+  --accent:#8A5A2E; --accent-2:#0E5A5A; --accent-warm:#8A5A2E;
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
@@ -81,7 +81,7 @@ input[type="range"]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;b
 .btn:hover{transform:translateY(-1px);background:var(--text);color:var(--bg)}
 .btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
 .btn-primary{background:var(--accent);color:#0A0B0E;border-color:var(--accent);font-weight:600}
-.btn-primary:hover{background:#DFFF6B;color:#0A0B0E}
+.btn-primary:hover{background:#E8BE92;color:#0A0B0E}
 .btn-ghost{background:transparent}
 .hint{color:var(--muted);font-size:13px}
 .hint code{font-family:var(--font-mono);font-size:.9em;background:var(--bg);border:1px solid var(--line);padding:2px 6px;border-radius:5px;color:var(--text)}
