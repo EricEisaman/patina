@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>patina - MLP: training and inference</title>
 <link rel="stylesheet" href="../style.css">
 </head>
 <body>
-<header class="top"><h1>MLP / dl</h1><button id="theme-toggle" type="button" aria-pressed="false">Dark mode</button></header>
+<header class="top"><h1>MLP / dl</h1><button id="theme-toggle" type="button" aria-pressed="true">Light mode</button></header>
 <p><a href="../">Back to examples</a></p>
 <p><strong>KernelMlp</strong> (this page): 784 -&gt; 128 (ReLU) -&gt; 10 logits. Trainable WebGPU MLP on the single <code>GpuContext</code>. Training is real SGD: forward on WebGPU, backward + SGD update on CPU, cross-entropy loss.</p><p><strong>BurnMlp</strong> (<code>patina-dl</code>, native only): inference-only. <code>infer</code> / <code>predict</code> only, never <code>train</code>. Train on <code>KernelMlp</code>, then load the weights into <code>BurnMlp::from_kernel_mlp</code> for Burn inference. Web never uses Burn.</p>
 

@@ -10,12 +10,19 @@ use wasm_bindgen_futures::JsFuture;
 // single-threaded, so the correct home is thread_local, which needs
 // neither Send nor Sync. The surface stays alive here for as long as
 // rendering uses it; dropping it in init was a fake init.
+struct TriangleScene {
+    renderer: patina_gfx3d::Renderer,
+    mesh: patina_gfx3d::Mesh,
+    instance_buf: patina_core::GpuBuf<patina_gfx3d::Instance>,
+}
+
 thread_local! {
-    static STATE: RefCell<Option<(wgpu::Surface<'static>, Arc<GpuContext>)>> = RefCell::new(None);
+    static STATE: RefCell<Option<(wgpu::Surface<'static>, Arc<GpuContext>, wgpu::TextureFormat, u32, u32)>> = RefCell::new(None);
+    static TRIANGLE: RefCell<Option<TriangleScene>> = RefCell::new(None);
 }
 
 fn stored_ctx() -> Option<Arc<GpuContext>> {
-    STATE.with(|s| s.borrow().as_ref().map(|(_, ctx)| ctx.clone()))
+    STATE.with(|s| s.borrow().as_ref().map(|(_, ctx, _, _, _)| ctx.clone()))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -48,9 +55,92 @@ pub async fn init(canvas_id: &str) -> Result<(), JsValue> {
     // second, different Instance internally, and a Surface from one Instance
     // must not be passed to an adapter from another.
     let ctx = Arc::new(GpuContext::from_instance(&instance, Some(&surface)).await);
-    STATE.with(|s| *s.borrow_mut() = Some((surface, ctx)));
+    // Configure the surface now, or get_current_texture panics on first draw.
+    // Second adapter request from the same Instance is the same adapter.
+    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: Some(&surface),
+        force_fallback_adapter: false,
+    }).await.ok_or("no adapter for surface")?;
+    let caps = surface.get_capabilities(&adapter);
+    let format = caps.formats.first().copied().ok_or("no surface format")?;
+    let width = canvas.width().max(1);
+    let height = canvas.height().max(1);
+    surface.configure(&ctx.device, &wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        width,
+        height,
+        present_mode: wgpu::PresentMode::Fifo,
+        alpha_mode: wgpu::CompositeAlphaMode::Auto,
+        view_formats: vec![],
+        desired_maximum_frame_latency: 2,
+    });
+    STATE.with(|s| *s.borrow_mut() = Some((surface, ctx, format, width, height)));
     let _ = JsFuture::from(wasm_bindgen_futures::js_sys::Promise::resolve(&JsValue::UNDEFINED)).await;
     Ok(())
+}
+
+/// Real 3D draw: one lit, rotating triangle via `patina-gfx3d::Renderer`.
+/// Call after `init(canvas_id)`. Event-driven only: no loop here, JS drives
+/// frames with `requestAnimationFrame` and passes the angle.
+/// `angle_rad` rotates the triangle around Y (and half around X).
+/// Returns Err if `init` was not called yet, or the surface is lost.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+pub fn render_triangle(angle_rad: f32) -> Result<(), JsValue> {
+    if !angle_rad.is_finite() {
+        return Err(JsValue::from_str("render_triangle: angle_rad must be finite"));
+    }
+    STATE.with(|s| {
+        let borrowed = s.borrow();
+        let (surface, ctx, format, width, height) = match borrowed.as_ref() {
+            Some(v) => v,
+            None => return Err(JsValue::from_str("render_triangle: call init(canvas_id) first")),
+        };
+        let ctx = ctx.clone();
+        let format = *format;
+        let width = *width;
+        let height = *height;
+        // Create the triangle scene once, reuse it for every frame.
+        TRIANGLE.with(|tcell| {
+            let mut guard = tcell.borrow_mut();
+            if guard.is_none() {
+                let verts = [
+                    patina_gfx3d::Vertex { pos: [-0.8, -0.7, 0.0], normal: [0.0, 0.0, 1.0], uv: [0.0, 0.0] },
+                    patina_gfx3d::Vertex { pos: [0.8, -0.7, 0.0], normal: [0.0, 0.0, 1.0], uv: [1.0, 0.0] },
+                    patina_gfx3d::Vertex { pos: [0.0, 0.8, 0.0], normal: [0.0, 0.0, 1.0], uv: [0.5, 1.0] },
+                ];
+                let mesh = patina_gfx3d::Mesh::upload(&ctx, &verts, &[0, 1, 2]);
+                let instance = patina_gfx3d::Instance {
+                    model: glam::Mat4::IDENTITY.to_cols_array_2d(),
+                    color: [0.25, 0.65, 0.95, 1.0],
+                };
+                let instance_buf = patina_core::GpuBuf::<patina_gfx3d::Instance>::from_slice(&ctx, &[instance], wgpu::BufferUsages::VERTEX);
+                let renderer = patina_gfx3d::Renderer::new(ctx.clone(), format, width, height);
+                let cam = patina_gfx3d::Camera {
+                    eye: glam::Vec3::new(0.0, 0.0, 3.0),
+                    target: glam::Vec3::new(0.0, 0.0, 0.0),
+                    up: glam::Vec3::new(0.0, 1.0, 0.0),
+                    fov_y: 0.785,
+                    aspect: width as f32 / height as f32,
+                    near: 0.1,
+                    far: 100.0,
+                };
+                renderer.set_camera(cam.view_proj(), [0.0, 0.0, 3.0]);
+                *guard = Some(TriangleScene { renderer, mesh, instance_buf });
+            }
+            let scene = guard.as_mut().unwrap();
+            // Rotate the instance in place, no rebuild.
+            let model = glam::Mat4::from_rotation_y(angle_rad) * glam::Mat4::from_rotation_x(angle_rad * 0.5);
+            let instance = patina_gfx3d::Instance { model: model.to_cols_array_2d(), color: [0.25, 0.65, 0.95, 1.0] };
+            ctx.queue.write_buffer(&scene.instance_buf.raw, 0, bytemuck::bytes_of(&instance));
+            let frame = surface.get_current_texture().map_err(|e| JsValue::from_str(&format!("render_triangle: get_current_texture failed: {e:?}")))?;
+            let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
+            scene.renderer.render(&view, &[(&scene.mesh, &scene.instance_buf.raw, 1)]);
+            frame.present();
+            Ok(())
+        })
+    })
 }
 
 /// One real k-means assignment step on the GPU. Event-driven only:

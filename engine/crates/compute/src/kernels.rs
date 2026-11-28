@@ -63,7 +63,7 @@ impl Kernels {
         let (kmeans, kmeans_bgl) = mk(
             include_str!("../shaders/kmeans.wgsl"),
             &[bgl_entry(0, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(1, wgpu::BufferBindingType::Storage { read_only: true }), bgl_entry(2, wgpu::BufferBindingType::Storage { read_only: false }), bgl_entry(3, wgpu::BufferBindingType::Uniform)],
-            "assign",
+            "kmeans_assign",
         );
         let (mlp_dense, mlp_bgl) = mk(
             include_str!("../shaders/mlp_dense.wgsl"),
