@@ -168,18 +168,24 @@ pub fn render_scene(
     }
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        let ctx = s.ctx.clone().ok_or("call init(canvas_id) first")?;
-        let surface = s.surface.ok_or("call init(canvas_id) first")?;
-        let renderer = s.renderer.as_mut().ok_or("call init(canvas_id) first")?;
-        let width = s.width;
-        let height = s.height;
-        if s.meshes.is_none() {
+        // Disjoint field borrows. Holding renderer mutably must not block
+        // reading width / height / meshes: they are different fields of
+        // the same WebState. Destructuring splits the borrow so the
+        // borrow checker sees the fields as disjoint. No clone of Mesh,
+        // no copy of Renderer, no second GpuContext.
+        let WebState { ctx, surface, renderer, meshes, width, height, .. } = &mut *s;
+        let ctx = ctx.clone().ok_or("call init(canvas_id) first")?;
+        let surface = (*surface).ok_or("call init(canvas_id) first")?;
+        let renderer = renderer.as_mut().ok_or("call init(canvas_id) first")?;
+        let width = *width;
+        let height = *height;
+        if meshes.is_none() {
             let tri = Mesh::triangle(&ctx);
             let quad = Mesh::quad(&ctx);
             let cube = Mesh::cube(&ctx);
-            s.meshes = Some((tri, quad, cube));
+            *meshes = Some((tri, quad, cube));
         }
-        let (tri, quad, cube) = s.meshes.as_ref().ok_or("meshes missing")?;
+        let (tri, quad, cube) = meshes.as_ref().ok_or("meshes missing")?;
         let mesh = match mesh_kind {
             0 => tri,
             1 => quad,
