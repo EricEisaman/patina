@@ -32,6 +32,8 @@ impl GpuContext {
                 required_features: wgpu::Features::empty(),
                 required_limits: limits.clone(),
                 memory_hints: wgpu::MemoryHints::default(),
+                trace: wgpu::Trace::Off,
+                ..Default::default()
             })
             .await
             .expect("request_device failed");
