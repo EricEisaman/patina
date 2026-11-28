@@ -226,7 +226,8 @@ function finishSynthetic(name, xs, ys, inputDim) {
 export function downloadText(filename, text) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-  a.download = filename; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  a.download = filename;
+  a.addEventListener("click", () => URL.revokeObjectURL(a.href), { once: true });
+  a.click();
 }
 export function formatNum(v, digits = 3) { return Number.isFinite(v) ? v.toFixed(digits) : "—"; }
