@@ -46,11 +46,12 @@ impl<T: bytemuck::Pod> GpuBuf<T> {
         ctx.queue.submit([enc.finish()]);
         let (tx, rx) = futures_channel::oneshot::channel();
         staging.slice(..).map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
-        // Native: block. Web: browser drives poll via requestAnimationFrame / queue.
+        // Event-driven only, no poll loop, no timeout.
+        // Native: PollType::Wait blocks until the map event fires.
+        // Wasm: no poll call here. The WebGPU mapAsync JS promise drives
+        // the callback via the browser event loop, which resolves the oneshot.
         #[cfg(not(target_arch = "wasm32"))]
         ctx.device.poll(wgpu::PollType::Wait).ok();
-        #[cfg(target_arch = "wasm32")]
-        ctx.device.poll(wgpu::PollType::Poll).ok();
         rx.await.expect("map_async cancelled").expect("map failed");
         let out = bytemuck::cast_slice(&staging.slice(..).get_mapped_range()).to_vec();
         staging.unmap();

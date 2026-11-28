@@ -40,6 +40,9 @@ impl GpuContext {
         Self { device, queue, adapter_info: adapter.get_info(), limits }
     }
 
+    // Blocking constructor is native-only. On wasm there is no blocking wait;
+    // callers must await Self::new, which is driven by the browser event loop.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new_blocking(compatible_surface: Option<&wgpu::Surface<'static>>) -> Arc<Self> {
         Arc::new(pollster::block_on(Self::new(compatible_surface)))
     }

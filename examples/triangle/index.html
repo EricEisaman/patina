@@ -14,8 +14,8 @@ const log = (s) => document.getElementById("log").textContent += s + "\n";
 try {
   await init();
   await patina_init("canvas");
-  log("patina-web loaded. Renderer is running on the shared GpuContext.");
-  log("Next: camera orbit + instanced mesh comes from patina-gfx3d Renderer::render().");
+  log("patina-web loaded. init created a surface + GpuContext. No draw yet.");
+  log("Next: call Renderer::render() from Rust once you expose a draw call.");
 } catch (e) { log("Error: " + e); console.error(e); }
 </script>
 </body>
