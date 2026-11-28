@@ -240,7 +240,7 @@ function readHyper() {
 function freshModel(lr) {
   // Fresh init each Train, so runs are reproducible and do not fine-tune
   // on top of a previous run. Seed is fixed inside MlpConfig.
-  model = new KernelMlpModel(N_FEATURES, 128, 10, lr);
+  model = KernelMlpModel.create(N_FEATURES, 128, 10, lr);
   is_trained = false;
   return model;
 }

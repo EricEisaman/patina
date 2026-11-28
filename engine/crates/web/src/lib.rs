@@ -87,7 +87,7 @@ pub async fn kmeans_step(points: Vec<f32>, centroids: Vec<f32>, n: u32, d: u32, 
 ///   `forward` on the single patina `GpuContext`. Web only.
 /// - `BurnMlp` (`patina-dl`, native only): inference-only, exposes only
 ///   `infer` / `predict`, never `train` or `forward`.
-/// JS: `const model = new KernelMlpModel(784, 128, 10, 0.1);`
+/// JS: `const model = KernelMlpModel.create(784, 128, 10, 0.1);`
 /// `await model.train(xs, ys, epochs)` trains in place and returns losses.
 /// `await model.forward(x)` returns logits. Weights stay in the model;
 /// `w1()`, `b1()`, `w2()`, `b2()` expose them as separate arrays when
@@ -102,8 +102,11 @@ pub struct KernelMlpModel {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 impl KernelMlpModel {
-    #[wasm_bindgen(constructor)]
-    pub fn new(input_dim: usize, hidden_dim: usize, output_dim: usize, learning_rate: f32) -> Result<KernelMlpModel, JsValue> {
+    /// Fallible factory. `wasm-bindgen` constructors cannot return `Result`,
+    /// so construction is a static `create`, not `new`.
+    /// JS: `const model = KernelMlpModel.create(784, 128, 10, 0.1);`
+    /// Throws a JS error on invalid dims / lr, never panics.
+    pub fn create(input_dim: usize, hidden_dim: usize, output_dim: usize, learning_rate: f32) -> Result<KernelMlpModel, JsValue> {
         let config = patina_compute::KernelMlpConfig::new(input_dim, hidden_dim, output_dim, learning_rate, 0x9E37_79B9_7F4A_7C15)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
         Ok(Self { inner: patina_compute::KernelMlp::new(config) })
